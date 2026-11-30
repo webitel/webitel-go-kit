@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/consul/api"
@@ -28,6 +29,7 @@ const (
 	DefaultRetryInterval   = 10 * time.Second
 	DefaultErrorCooldown   = 5 * time.Second
 	DefaultMonitorInterval = 5 * time.Second
+	DefaultCallTimeout     = 10 * time.Second
 )
 
 // LeaderElector elects one instance of a service through Consul.
@@ -43,6 +45,10 @@ type LeaderElector struct {
 	retryInterval   time.Duration
 	errCooldown     time.Duration
 	monitorInterval time.Duration
+	callTimeout     time.Duration
+
+	// Unix nanoseconds of the last turn or leadership check.
+	heartbeat atomic.Int64
 }
 
 // NewLeaderElector builds an elector that holds nodeID in the leader key of
@@ -73,6 +79,7 @@ func NewLeaderElector(
 		retryInterval:   DefaultRetryInterval,
 		errCooldown:     DefaultErrorCooldown,
 		monitorInterval: DefaultMonitorInterval,
+		callTimeout:     DefaultCallTimeout,
 	}
 
 	for _, opt := range opts {
@@ -98,9 +105,28 @@ func (le *LeaderElector) Run(ctx context.Context, onStart func(ctx context.Conte
 
 			return
 		default:
+			le.heartbeat.Store(time.Now().UnixNano())
 			le.attemptLeadership(ctx, onStart, onStop)
 		}
 	}
+}
+
+// HealthCheck fails when the election loop has not moved for longer than its own
+// cadence allows, as when a term's work does not return once canceled. It passes
+// before Run.
+func (le *LeaderElector) HealthCheck(context.Context) error {
+	ns := le.heartbeat.Load()
+	if ns == 0 {
+		return nil
+	}
+
+	// The longest a working loop goes between heartbeats: three calls and every pause of a turn.
+	stall := 3*le.callTimeout + le.retryInterval + le.errCooldown + le.monitorInterval
+	if idle := time.Since(time.Unix(0, ns)); idle > stall {
+		return fmt.Errorf("leader election stalled for %s", idle.Round(time.Second))
+	}
+
+	return nil
 }
 
 func (le *LeaderElector) attemptLeadership(
@@ -108,7 +134,7 @@ func (le *LeaderElector) attemptLeadership(
 	onStart func(ctx context.Context) error,
 	onStop func(),
 ) {
-	sessionID, err := le.createSession()
+	sessionID, err := le.createSession(ctx)
 	if err != nil {
 		le.log.Error("failed to create session", "err", err)
 		le.wait(ctx, le.errCooldown)
@@ -116,9 +142,9 @@ func (le *LeaderElector) attemptLeadership(
 		return
 	}
 
-	defer le.destroySession(sessionID)
+	defer le.destroySession(ctx, sessionID)
 
-	acquired, err := le.acquireLock(sessionID)
+	acquired, err := le.acquireLock(ctx, sessionID)
 	if err != nil {
 		le.log.Error("error during lock acquisition", "err", err)
 		le.wait(ctx, le.errCooldown)
@@ -139,7 +165,7 @@ func (le *LeaderElector) attemptLeadership(
 	leaderCtx, cancelLeader := context.WithCancel(ctx)
 	defer cancelLeader()
 
-	renewDone, renewResult := le.renewSession(sessionID, cancelLeader)
+	stopRenew, renewResult := le.renewSession(ctx, sessionID, cancelLeader)
 
 	workResult := make(chan error, 1)
 
@@ -160,7 +186,7 @@ func (le *LeaderElector) attemptLeadership(
 	cancelLeader()
 	workErr := <-workResult
 
-	close(renewDone)
+	stopRenew()
 	renewErr := <-renewResult
 
 	le.log.Warn("node demoted: releasing leadership")
@@ -172,17 +198,23 @@ func (le *LeaderElector) attemptLeadership(
 	}
 }
 
-// renewSession keeps the session alive until done is closed; result then carries
-// the outcome.
+// renewSession keeps the session alive until stop is called; result then carries
+// a failure, or nil for a stop.
 func (le *LeaderElector) renewSession(
+	ctx context.Context,
 	sessionID string,
 	cancelLeader context.CancelFunc,
-) (chan struct{}, <-chan error) {
-	done := make(chan struct{})
+) (context.CancelFunc, <-chan error) {
+	ctx, stop := context.WithCancel(ctx)
 	result := make(chan error, 1)
 
 	go func() {
-		err := le.client.Session().RenewPeriodic(le.sessionTTL.String(), sessionID, nil, done)
+		// The canceled context ends a hung renewal too; the deferred destroy frees the key.
+		err := le.client.Session().RenewPeriodic(le.sessionTTL.String(), sessionID, (&api.WriteOptions{}).WithContext(ctx), nil)
+		if ctx.Err() != nil {
+			err = nil
+		}
+
 		if err != nil {
 			le.log.Error("consul session renewal failed, stepping down", "err", err)
 			cancelLeader()
@@ -191,7 +223,7 @@ func (le *LeaderElector) renewSession(
 		result <- err
 	}()
 
-	return done, result
+	return stop, result
 }
 
 // sessionEntry describes the leader session; the lock delay is sent explicitly
@@ -205,20 +237,26 @@ func (le *LeaderElector) sessionEntry() *api.SessionEntry {
 	}
 }
 
-func (le *LeaderElector) createSession() (string, error) {
-	sessionID, _, err := le.client.Session().Create(le.sessionEntry(), nil)
+func (le *LeaderElector) createSession(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, le.callTimeout)
+	defer cancel()
+
+	sessionID, _, err := le.client.Session().Create(le.sessionEntry(), (&api.WriteOptions{}).WithContext(ctx))
 
 	return sessionID, err
 }
 
-func (le *LeaderElector) acquireLock(sessionID string) (bool, error) {
+func (le *LeaderElector) acquireLock(ctx context.Context, sessionID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, le.callTimeout)
+	defer cancel()
+
 	kv := &api.KVPair{
 		Key:     le.key,
 		Value:   []byte(le.nodeID),
 		Session: sessionID,
 	}
 
-	acquired, _, err := le.client.KV().Acquire(kv, nil)
+	acquired, _, err := le.client.KV().Acquire(kv, (&api.WriteOptions{}).WithContext(ctx))
 
 	return acquired, err
 }
@@ -233,20 +271,37 @@ func (le *LeaderElector) monitorLeadership(ctx context.Context, sessionID string
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			pair, _, err := le.client.KV().Get(le.key, nil)
-			if err != nil || pair == nil || pair.Session != sessionID {
+			if !le.holdsKey(ctx, sessionID) {
 				le.log.Debug("leadership check failed or session changed")
 
 				return
 			}
+
+			le.heartbeat.Store(time.Now().UnixNano())
 		}
 	}
 }
 
-func (le *LeaderElector) destroySession(sessionID string) {
-	if sessionID != "" {
-		_, _ = le.client.Session().Destroy(sessionID, nil)
+func (le *LeaderElector) holdsKey(ctx context.Context, sessionID string) bool {
+	ctx, cancel := context.WithTimeout(ctx, le.callTimeout)
+	defer cancel()
+
+	pair, _, err := le.client.KV().Get(le.key, (&api.QueryOptions{}).WithContext(ctx))
+
+	return err == nil && pair != nil && pair.Session == sessionID
+}
+
+// destroySession frees the key at once rather than after the TTL; it runs on
+// shutdown too, so it outlives ctx but not the call timeout.
+func (le *LeaderElector) destroySession(ctx context.Context, sessionID string) {
+	if sessionID == "" {
+		return
 	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), le.callTimeout)
+	defer cancel()
+
+	_, _ = le.client.Session().Destroy(sessionID, (&api.WriteOptions{}).WithContext(ctx))
 }
 
 func (le *LeaderElector) wait(ctx context.Context, d time.Duration) {

@@ -44,6 +44,16 @@ func WithErrorCooldown(cooldown time.Duration) discovery.Option[*LeaderElector] 
 	}
 }
 
+// WithCallTimeout bounds every Consul call of the election, so a hung Consul
+// fails the call instead of holding the loop.
+func WithCallTimeout(timeout time.Duration) discovery.Option[*LeaderElector] {
+	return func(le *LeaderElector) {
+		if timeout > 0 {
+			le.callTimeout = timeout
+		}
+	}
+}
+
 // WithMonitorInterval sets how often the leader verifies it still holds the key.
 func WithMonitorInterval(interval time.Duration) discovery.Option[*LeaderElector] {
 	return func(le *LeaderElector) {
