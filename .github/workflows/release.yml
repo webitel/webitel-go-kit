@@ -50,6 +50,7 @@ on:
           - infra/pgw/fx
           - infra/profiler
           - infra/pubsub/rabbitmq
+          - infra/pubsub/rabbitmq/fx
           - infra/ratelimit
           - infra/ratelimit/mux
           - infra/sqldb
@@ -65,8 +66,8 @@ on:
           - pkg/logging
           - pkg/presign
           - pkg/safemap
-          - pkg/watcher
           - pkg/sqlkit
+          - pkg/watcher
 
       bump:
         description: 'How to bump the version'
