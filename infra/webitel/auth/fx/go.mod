@@ -4,7 +4,7 @@ go 1.25.5
 
 require (
 	github.com/webitel/webitel-go-kit/infra/discovery v0.0.0-20261023102238-4cb4c8025f0d
-	github.com/webitel/webitel-go-kit/infra/webitel/auth v0.0.0-20261110082337-1fdf2665e87b
+	github.com/webitel/webitel-go-kit/infra/webitel/auth v0.1.0
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.71.0
 	go.uber.org/fx v1.24.0
 	google.golang.org/grpc v1.83.2
@@ -21,7 +21,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/redis/go-redis/v9 v9.18.0 // indirect
-	github.com/webitel/webitel-go-kit/infra/transport v0.1.0 // indirect
+	github.com/webitel/webitel-go-kit/infra/transport v0.1.1 // indirect
 	github.com/webitel/webitel-go-kit/pkg/cache v0.0.0-20261106130513-5e2a34b11df1 // indirect
 	github.com/webitel/webitel-go-kit/pkg/errors v0.1.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
