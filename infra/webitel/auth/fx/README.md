@@ -2,7 +2,7 @@
 
 Authorization of gRPC calls for an fx application. The module opens the
 connection to go.webitel.app with `auth.Dial` (`discovery:///go.webitel.app`,
-round-robin, with otelgrpc), closes it on stop, and provides `auth.Client` and
+round-robin, with the default otelgrpc handler of `auth.Dial`), closes it on stop, and provides `auth.Client` and
 `*auth.Authorizer` from `infra/webitel/auth`; a service without `WebitelAPI` passes `nil`
 and gets only the `auth.Client`, whose `Authenticate` goes to the interceptors.
 

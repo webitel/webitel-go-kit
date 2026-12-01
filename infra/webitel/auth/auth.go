@@ -20,6 +20,7 @@ import (
 
 	authgrpc "buf.build/gen/go/webitel/webitel-go/grpc/go/_gogrpc"
 	authpb "buf.build/gen/go/webitel/webitel-go/protocolbuffers/go"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -88,11 +89,16 @@ func Dial(_ context.Context, d discovery.Discovery, opts ...DialOption) (*Client
 	}
 
 	// WithInsecure only picks the plain "grpc" endpoint scheme, the only one go.webitel.app registers; TLS comes from creds.
-	conn, err := grpc.NewClient("discovery:///"+o.service, append([]grpc.DialOption{
+	dialOpts := []grpc.DialOption{
 		grpc.WithDefaultServiceConfig(`{"loadBalancingPolicy":"round_robin"}`),
 		grpc.WithTransportCredentials(creds),
 		grpc.WithResolvers(resolver.NewBuilder(d, resolver.WithInsecure(true), resolver.PrintDebugLog(false))),
-	}, o.dialOpts...)...)
+	}
+	if o.telemetry {
+		dialOpts = append(dialOpts, grpc.WithStatsHandler(otelgrpc.NewClientHandler()))
+	}
+
+	conn, err := grpc.NewClient("discovery:///"+o.service, append(dialOpts, o.dialOpts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("auth: dial %s: %w", o.service, err)
 	}
@@ -179,9 +185,10 @@ type options struct {
 	callTimeout time.Duration
 
 	// Used by Dial only.
-	service  string
-	tls      *tls.Config
-	dialOpts []grpc.DialOption
+	service   string
+	tls       *tls.Config
+	dialOpts  []grpc.DialOption
+	telemetry bool
 }
 
 // Option configures New and Dial.
@@ -189,7 +196,7 @@ type Option func(*options)
 
 func (f Option) apply(o *options) { f(o) }
 
-// DialOption configures Dial: any Option, WithService, WithTLS or WithDialOptions.
+// DialOption configures Dial: any Option, WithService, WithTLS, WithDialOptions or WithTelemetry.
 type DialOption interface{ apply(*options) }
 
 type dialOnly func(*options)
@@ -234,8 +241,19 @@ func WithDialOptions(opts ...grpc.DialOption) DialOption {
 	return dialOnly(func(o *options) { o.dialOpts = append(o.dialOpts, opts...) })
 }
 
+// WithTelemetry turns the otelgrpc client handler of Dial on or off; it is on by default.
+func WithTelemetry(enabled bool) DialOption {
+	return dialOnly(func(o *options) { o.telemetry = enabled })
+}
+
 func defaultOptions() options {
-	return options{cacheTTL: DefaultCacheTTL, cacheSize: DefaultCacheSize, callTimeout: DefaultCallTimeout, service: DefaultService}
+	return options{
+		cacheTTL:    DefaultCacheTTL,
+		cacheSize:   DefaultCacheSize,
+		callTimeout: DefaultCallTimeout,
+		service:     DefaultService,
+		telemetry:   true,
+	}
 }
 
 func build(c UserInfoClient, o options) *Client {

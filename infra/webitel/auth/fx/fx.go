@@ -17,9 +17,7 @@ import (
 	"crypto/tls"
 	"time"
 
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.uber.org/fx"
-	"google.golang.org/grpc"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
 	"github.com/webitel/webitel-go-kit/infra/webitel/auth"
@@ -83,7 +81,6 @@ func provide(cfg Config, p params) (*auth.Client, error) {
 	opts := append(cfg.options(),
 		auth.WithService(cfg.Service),
 		auth.WithTLS(cfg.TLS),
-		auth.WithDialOptions(grpc.WithStatsHandler(otelgrpc.NewClientHandler())),
 	)
 
 	client, err := auth.Dial(context.Background(), p.Discovery, opts...)
