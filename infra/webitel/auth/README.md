@@ -56,6 +56,12 @@ is no rule in the context. For a parent object use `s.RequiresRBAC(class, action
 Exported `Err*` variables (see `errors.go`) with a gRPC code and an ID each. Check with
 `errors.Is`; `ErrLicense` and `ErrPermission` carry `ValueLicenses` and `ValueClass`.
 
+## Telemetry
+
+`Dial` adds `otelgrpc.NewClientHandler()` to the connection, so calls to go.webitel.app
+get client spans and metrics from the global OTel providers. `WithTelemetry(false)` drops it.
+Do not pass another otelgrpc handler through `WithDialOptions`: each call would be recorded twice.
+
 ## Caching
 
 A session is cached for `WithCacheTTL` (default 10s, `0` disables the cache), up to
