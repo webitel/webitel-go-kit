@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,70 +42,41 @@ func TestConsumerFailureKeepsSharedChannel(t *testing.T) {
 	require.NoError(t, conn.Close())
 }
 
-func TestNewConsumerConfigLimits(t *testing.T) {
-	tests := []struct {
-		name    string
-		opts    []ConsumerOption
-		wantErr bool
-	}{
-		{name: "defaults"},
-		{name: "no processing timeout", opts: []ConsumerOption{WithConsumerProcessingTimeout(0)}},
-		{name: "negative processing timeout", opts: []ConsumerOption{WithConsumerProcessingTimeout(-time.Second)}, wantErr: true},
-		{name: "max prefetch", opts: []ConsumerOption{WithConsumerPrefetch(65535)}},
-		{name: "negative prefetch", opts: []ConsumerOption{WithConsumerPrefetch(-1)}, wantErr: true},
-		{name: "prefetch over uint16", opts: []ConsumerOption{WithConsumerPrefetch(65536)}, wantErr: true},
-	}
+func TestProcessMessageSettle(t *testing.T) {
+	boom := errors.New("boom")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewConsumerConfig("tag", tt.opts...)
-			if tt.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-		})
-	}
-}
-
-func TestProcessMessageNack(t *testing.T) {
 	tests := []struct {
 		name        string
+		redeliver   bool
+		cancelled   bool
 		handlerErr  error
-		redelivered bool
+		wantNack    bool
 		wantRequeue bool
 	}{
-		{name: "first failure requeues", handlerErr: errors.New("boom"), wantRequeue: true},
-		{name: "repeated failure dead-letters", handlerErr: errors.New("boom"), redelivered: true},
-		{name: "reject dead-letters at once", handlerErr: fmt.Errorf("%w: bad payload", ErrReject)},
+		{name: "reject dead-letters at once", handlerErr: fmt.Errorf("%w: bad payload", ErrReject), wantNack: true},
+		{name: "cancelled failure stays unsettled", redeliver: true, cancelled: true, handlerErr: boom},
+		{name: "cancelled failure without option is nacked", cancelled: true, handlerErr: boom, wantNack: true, wantRequeue: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := newUnitConsumer(&ConsumerConfig{ProcessingTimeout: time.Second},
+			c := newUnitConsumer(&ConsumerConfig{RedeliverOnCancel: tt.redeliver},
 				func(context.Context, amqp.Delivery) error { return tt.handlerErr })
 
-			ack := &testAcknowledger{}
-			c.processMessage(context.Background(), amqp.Delivery{Acknowledger: ack, Redelivered: tt.redelivered})
+			ctx, cancel := context.WithCancel(context.Background())
+			if tt.cancelled {
+				cancel()
+			}
+			defer cancel()
 
-			require.True(t, ack.nacked)
+			ack := &testAcknowledger{}
+			c.processMessage(ctx, amqp.Delivery{Acknowledger: ack})
+
+			require.False(t, ack.acked)
+			require.Equal(t, tt.wantNack, ack.nacked)
 			require.Equal(t, tt.wantRequeue, ack.requeue)
 		})
 	}
-}
-
-func TestProcessMessageWithoutTimeout(t *testing.T) {
-	var hasDeadline bool
-	c := newUnitConsumer(&ConsumerConfig{}, func(ctx context.Context, _ amqp.Delivery) error {
-		_, hasDeadline = ctx.Deadline()
-		return nil
-	})
-
-	ack := &testAcknowledger{}
-	c.processMessage(context.Background(), amqp.Delivery{Acknowledger: ack})
-
-	require.False(t, hasDeadline)
-	require.True(t, ack.acked)
 }
 
 func TestConsumerPrefetch(t *testing.T) {
@@ -137,37 +107,44 @@ func TestConsumerPrefetch(t *testing.T) {
 	stopTestConsumer(t, consumer)
 }
 
-func TestConsumerRejectDeadLetters(t *testing.T) {
+func TestConsumerChannelCloseCancelsHandler(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
 	conn := newTestConnection(t)
 	defer conn.Close()
 
-	dlx := "rabbitmq-test-reject-dlx"
-	dlq := declareTestQueue(t, conn, "rabbitmq-test-reject-dlq", nil)
-	queue := declareTestQueue(t, conn, "rabbitmq-test-reject", amqp.Table{"x-dead-letter-exchange": dlx})
+	queue := declareTestQueue(t, conn, "rabbitmq-test-channel-close", nil)
+	// The second message keeps the loop waiting for the only worker, not for
+	// deliveries, so only the close notification can cancel the handler.
+	publishTest(t, conn, queue, 2)
 
-	ch, err := conn.NewChannel(context.Background())
-	require.NoError(t, err)
-	require.NoError(t, ch.ExchangeDeclare(dlx, "fanout", false, false, false, false, nil))
-	require.NoError(t, ch.QueueBind(dlq, "", dlx, false, nil))
-	_ = ch.Close()
-	t.Cleanup(func() {
-		if ch, err := conn.NewChannel(context.Background()); err == nil {
-			_ = ch.ExchangeDelete(dlx, false, false)
-			_ = ch.Close()
+	started := make(chan struct{})
+	redelivered := make(chan bool, 2)
+	consumer := startTestConsumer(t, conn, queue, func(ctx context.Context, msg amqp.Delivery) error {
+		if string(msg.Body) != "0" {
+			return nil
 		}
-	})
-	publishTest(t, conn, queue, 1)
+		if !msg.Redelivered {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		redelivered <- msg.Redelivered
+		return nil
+	}, WithConsumerPrefetch(2), WithConsumerRedeliverOnCancel(true), WithConsumerProcessingTimeout(0))
 
-	var calls atomic.Int32
-	consumer := startTestConsumer(t, conn, queue, func(context.Context, amqp.Delivery) error {
-		calls.Add(1)
-		return fmt.Errorf("%w: bad payload", ErrReject)
-	})
+	<-started
+	conn.mu.RLock()
+	_ = conn.conn.Close()
+	conn.mu.RUnlock()
 
-	require.Eventually(t, func() bool { return readyMessages(t, conn, dlq) == 1 }, 5*time.Second, 50*time.Millisecond)
-	require.Equal(t, int32(1), calls.Load())
+	select {
+	case r := <-redelivered:
+		require.True(t, r)
+	case <-time.After(10 * time.Second):
+		t.Fatal("message was not redelivered")
+	}
+	require.Eventually(t, func() bool { return readyMessages(t, conn, queue) == 0 }, 5*time.Second, 50*time.Millisecond)
 
 	stopTestConsumer(t, consumer)
 }

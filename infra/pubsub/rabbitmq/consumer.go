@@ -41,6 +41,7 @@ type ConsumerConfig struct {
 	ReconnectDelay    time.Duration
 	ProcessingTimeout time.Duration
 	Prefetch          int
+	RedeliverOnCancel bool
 	TracerProvider    trace.TracerProvider
 }
 
@@ -108,6 +109,15 @@ func WithConsumerProcessingTimeout(d time.Duration) ConsumerOption {
 func WithConsumerPrefetch(count int) ConsumerOption {
 	return func(c *ConsumerConfig) {
 		c.Prefetch = count
+	}
+}
+
+// WithConsumerRedeliverOnCancel leaves a message unsettled when its handler
+// fails after the channel closed or the consumer stopped, so the broker
+// redelivers it instead of a nack moving it on.
+func WithConsumerRedeliverOnCancel(redeliver bool) ConsumerOption {
+	return func(c *ConsumerConfig) {
+		c.RedeliverOnCancel = redeliver
 	}
 }
 
@@ -212,9 +222,25 @@ func (c *MessageConsumer) consumeMessages(ctx context.Context, ch *amqp.Channel)
 		return fmt.Errorf("%w: %v", ErrConsumerStartFailed, err)
 	}
 
-	// ch is closed on return: let in-flight deliveries settle first.
+	// Handlers are cancelled once the channel closes, since they can no longer
+	// settle; ch is closed on return, so in-flight deliveries finish first.
+	handlerCtx, stop := context.WithCancel(ctx)
+	closed := ch.NotifyClose(make(chan *amqp.Error, 1))
+
 	var inflight sync.WaitGroup
 	defer inflight.Wait()
+	defer stop()
+
+	inflight.Add(1)
+	go func() {
+		defer inflight.Done()
+
+		select {
+		case <-closed:
+			stop()
+		case <-handlerCtx.Done():
+		}
+	}()
 
 	for {
 		select {
@@ -231,7 +257,7 @@ func (c *MessageConsumer) consumeMessages(ctx context.Context, ch *amqp.Channel)
 				inflight.Add(1)
 				go func() {
 					defer inflight.Done()
-					c.processMessage(ctx, msg)
+					c.processMessage(handlerCtx, msg)
 				}()
 			case <-ctx.Done():
 				return nil
@@ -258,6 +284,11 @@ func (c *MessageConsumer) processMessage(ctx context.Context, msg amqp.Delivery)
 	if err := c.handler(processCtx, msg); err != nil {
 		failSpan(span, err)
 		c.logger.ErrorCtx(processCtx, "message handling failed", logging.Err(err))
+
+		if c.consumer.RedeliverOnCancel && ctx.Err() != nil {
+			c.logger.WarnCtx(processCtx, "message left unsettled for redelivery")
+			return
+		}
 
 		settleErr := c.settle(processCtx, operationNack, msg, func() error {
 			return msg.Nack(false, !msg.Redelivered && !errors.Is(err, ErrReject))
