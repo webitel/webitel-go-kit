@@ -29,7 +29,7 @@ import (
 // Public methods such as health checks are left out with go-grpc-middleware's selector.
 func ExampleNewAuthorizer() {
 	var conn grpc.ClientConnInterface // connection to go.webitel.app
-	var webitelAPI any                // the generated pb.WebitelAPI
+	var webitelAPI Rules              // the generated pb.WebitelAPI
 
 	client := New(authgrpc.NewAuthClient(conn))
 	defer func() { _ = client.Close() }()

@@ -33,7 +33,7 @@ func serverCtx(ctx context.Context, method string) context.Context {
 	return grpc.NewContextWithServerTransportStream(ctx, fakeMethodStream{method})
 }
 
-func newTestAuthorizer(t *testing.T, c UserInfoClient, api any) *Authorizer {
+func newTestAuthorizer(t *testing.T, c UserInfoClient, api Rules) *Authorizer {
 	t.Helper()
 
 	a, err := NewAuthorizer(newClient(t, c), api)
@@ -230,10 +230,7 @@ func TestAuthorizeRefusesExpiredSessionFromServer(t *testing.T) {
 }
 
 func TestNewAuthorizerRejectsBadInput(t *testing.T) {
-	_, err := NewAuthorizer(newClient(t, &fakeClient{}), "nope")
-	assert.Error(t, err)
-
-	_, err = NewAuthorizer(newClient(t, &fakeClient{}), genServicesInfo{})
+	_, err := NewAuthorizer(newClient(t, &fakeClient{}), nil)
 	assert.Error(t, err)
 
 	_, err = NewAuthorizer(nil, testAPI)
