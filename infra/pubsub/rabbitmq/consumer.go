@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -18,6 +19,10 @@ var (
 	ErrConsumerChannelClosed = errors.New("rabbitmq consumer channel closed")
 	ErrConsumerStartFailed   = errors.New("rabbitmq consumer start failed")
 	ErrShutdownTimeout       = errors.New("rabbitmq shutdown timeout")
+
+	// ErrReject marks a handler error that no redelivery can fix: the message
+	// is nacked without requeue, so the queue dead-letters it at once.
+	ErrReject = errors.New("rabbitmq reject message")
 )
 
 type HandleFunc func(ctx context.Context, msg amqp.Delivery) error
@@ -35,6 +40,7 @@ type ConsumerConfig struct {
 	MaxWorkers        int
 	ReconnectDelay    time.Duration
 	ProcessingTimeout time.Duration
+	Prefetch          int
 	TracerProvider    trace.TracerProvider
 }
 
@@ -65,8 +71,11 @@ func NewConsumerConfig(tag string, opts ...ConsumerOption) (*ConsumerConfig, err
 	if cfg.ReconnectDelay <= 0 {
 		return nil, errors.New("reconnect delay must be > 0")
 	}
-	if cfg.ProcessingTimeout <= 0 {
-		return nil, errors.New("processing timeout must be > 0")
+	if cfg.ProcessingTimeout < 0 {
+		return nil, errors.New("processing timeout must be >= 0")
+	}
+	if cfg.Prefetch < 0 || cfg.Prefetch > math.MaxUint16 {
+		return nil, errors.New("prefetch must be within [0, 65535]")
 	}
 
 	return cfg, nil
@@ -86,10 +95,19 @@ func WithConsumerReconnectDelay(d time.Duration) ConsumerOption {
 	}
 }
 
-// WithConsumerProcessingTimeout sets timeout for processing each message.
+// WithConsumerProcessingTimeout sets timeout for processing each message; zero
+// disables it.
 func WithConsumerProcessingTimeout(d time.Duration) ConsumerOption {
 	return func(c *ConsumerConfig) {
 		c.ProcessingTimeout = d
+	}
+}
+
+// WithConsumerPrefetch limits unacknowledged messages on the consumer channel;
+// zero leaves the broker default (no limit).
+func WithConsumerPrefetch(count int) ConsumerOption {
+	return func(c *ConsumerConfig) {
+		c.Prefetch = count
 	}
 }
 
@@ -175,6 +193,12 @@ func (c *MessageConsumer) consumeLoop(ctx context.Context) {
 }
 
 func (c *MessageConsumer) consumeMessages(ctx context.Context, ch *amqp.Channel) error {
+	if c.consumer.Prefetch > 0 {
+		if err := ch.Qos(c.consumer.Prefetch, 0, false); err != nil {
+			return fmt.Errorf("%w: set prefetch: %v", ErrConsumerStartFailed, err)
+		}
+	}
+
 	msgs, err := ch.Consume(
 		c.queue.Name,
 		c.consumer.Tag,
@@ -222,7 +246,10 @@ func (c *MessageConsumer) processMessage(ctx context.Context, msg amqp.Delivery)
 		c.wg.Done()
 	}()
 
-	processCtx, cancel := context.WithTimeout(ctx, c.consumer.ProcessingTimeout)
+	processCtx, cancel := ctx, context.CancelFunc(func() {})
+	if c.consumer.ProcessingTimeout > 0 {
+		processCtx, cancel = context.WithTimeout(ctx, c.consumer.ProcessingTimeout)
+	}
 	defer cancel()
 
 	processCtx, span := startProcessSpan(processCtx, c.tracer, c.queue.Name, msg)
@@ -233,7 +260,7 @@ func (c *MessageConsumer) processMessage(ctx context.Context, msg amqp.Delivery)
 		c.logger.ErrorCtx(processCtx, "message handling failed", logging.Err(err))
 
 		settleErr := c.settle(processCtx, operationNack, msg, func() error {
-			return msg.Nack(false, !msg.Redelivered)
+			return msg.Nack(false, !msg.Redelivered && !errors.Is(err, ErrReject))
 		})
 		if settleErr != nil {
 			c.logger.ErrorCtx(processCtx, "failed to Nack message", logging.Err(settleErr))

@@ -209,10 +209,11 @@ func newTestTracer(t *testing.T) (trace.Tracer, *tracetest.SpanRecorder) {
 }
 
 type testAcknowledger struct {
-	mu     sync.Mutex
-	err    error
-	acked  bool
-	nacked bool
+	mu      sync.Mutex
+	err     error
+	acked   bool
+	nacked  bool
+	requeue bool
 }
 
 func (a *testAcknowledger) Ack(uint64, bool) error {
@@ -222,10 +223,11 @@ func (a *testAcknowledger) Ack(uint64, bool) error {
 	return a.err
 }
 
-func (a *testAcknowledger) Nack(uint64, bool, bool) error {
+func (a *testAcknowledger) Nack(_ uint64, _ bool, requeue bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.nacked = true
+	a.requeue = requeue
 	return a.err
 }
 
