@@ -53,7 +53,7 @@ func TestProcessMessageSettle(t *testing.T) {
 		wantNack    bool
 		wantRequeue bool
 	}{
-		{name: "reject dead-letters at once", handlerErr: fmt.Errorf("%w: bad payload", ErrReject), wantNack: true},
+		{name: "reject dead-letters at once", handlerErr: fmt.Errorf("%w: bad payload", ErrConsumerReject), wantNack: true},
 		{name: "cancelled failure stays unsettled", redeliver: true, cancelled: true, handlerErr: boom},
 		{name: "cancelled failure without option is nacked", cancelled: true, handlerErr: boom, wantNack: true, wantRequeue: true},
 	}

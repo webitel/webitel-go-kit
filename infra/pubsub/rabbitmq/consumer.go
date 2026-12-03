@@ -20,9 +20,9 @@ var (
 	ErrConsumerStartFailed   = errors.New("rabbitmq consumer start failed")
 	ErrShutdownTimeout       = errors.New("rabbitmq shutdown timeout")
 
-	// ErrReject marks a handler error that no redelivery can fix: the message
+	// ErrConsumerReject marks a handler error that no redelivery can fix: the message
 	// is nacked without requeue, so the queue dead-letters it at once.
-	ErrReject = errors.New("rabbitmq reject message")
+	ErrConsumerReject = errors.New("rabbitmq consumer reject message")
 )
 
 type HandleFunc func(ctx context.Context, msg amqp.Delivery) error
@@ -291,7 +291,7 @@ func (c *MessageConsumer) processMessage(ctx context.Context, msg amqp.Delivery)
 		}
 
 		settleErr := c.settle(processCtx, operationNack, msg, func() error {
-			return msg.Nack(false, !msg.Redelivered && !errors.Is(err, ErrReject))
+			return msg.Nack(false, !msg.Redelivered && !errors.Is(err, ErrConsumerReject))
 		})
 		if settleErr != nil {
 			c.logger.ErrorCtx(processCtx, "failed to Nack message", logging.Err(settleErr))
