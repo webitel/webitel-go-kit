@@ -53,21 +53,23 @@ func TestProcessMessageSettle(t *testing.T) {
 		wantNack    bool
 		wantRequeue bool
 	}{
-		{name: "reject dead-letters at once", handlerErr: fmt.Errorf("%w: bad payload", ErrConsumerReject), wantNack: true},
-		{name: "cancelled failure stays unsettled", redeliver: true, cancelled: true, handlerErr: boom},
-		{name: "cancelled failure without option is nacked", cancelled: true, handlerErr: boom, wantNack: true, wantRequeue: true},
+		{name: "reject_dead_letters_at_once", handlerErr: fmt.Errorf("%w: bad payload", ErrConsumerReject), wantNack: true},
+		{name: "cancelled_failure_stays_unsettled", redeliver: true, cancelled: true, handlerErr: boom},
+		{name: "cancelled_failure_without_option_is_nacked", cancelled: true, handlerErr: boom, wantNack: true, wantRequeue: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			c := newUnitConsumer(&ConsumerConfig{RedeliverOnCancel: tt.redeliver},
 				func(context.Context, amqp.Delivery) error { return tt.handlerErr })
 
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			if tt.cancelled {
 				cancel()
 			}
-			defer cancel()
 
 			ack := &testAcknowledger{}
 			c.processMessage(ctx, amqp.Delivery{Acknowledger: ack})
