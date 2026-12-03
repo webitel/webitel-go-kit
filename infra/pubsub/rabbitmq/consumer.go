@@ -40,7 +40,8 @@ type ConsumerConfig struct {
 	MaxWorkers        int
 	ReconnectDelay    time.Duration
 	ProcessingTimeout time.Duration
-	Prefetch          int
+	// QOSPrefetch is the basic.qos prefetch count, in messages.
+	QOSPrefetch       int
 	RedeliverOnCancel bool
 	TracerProvider    trace.TracerProvider
 }
@@ -75,7 +76,7 @@ func NewConsumerConfig(tag string, opts ...ConsumerOption) (*ConsumerConfig, err
 	if cfg.ProcessingTimeout < 0 {
 		return nil, errors.New("processing timeout must be >= 0")
 	}
-	if cfg.Prefetch < 0 || cfg.Prefetch > math.MaxUint16 {
+	if cfg.QOSPrefetch < 0 || cfg.QOSPrefetch > math.MaxUint16 {
 		return nil, errors.New("prefetch must be within [0, 65535]")
 	}
 
@@ -108,7 +109,7 @@ func WithConsumerProcessingTimeout(d time.Duration) ConsumerOption {
 // zero leaves the broker default (no limit).
 func WithConsumerPrefetch(count int) ConsumerOption {
 	return func(c *ConsumerConfig) {
-		c.Prefetch = count
+		c.QOSPrefetch = count
 	}
 }
 
@@ -203,8 +204,8 @@ func (c *MessageConsumer) consumeLoop(ctx context.Context) {
 }
 
 func (c *MessageConsumer) consumeMessages(ctx context.Context, ch *amqp.Channel) error {
-	if c.consumer.Prefetch > 0 {
-		if err := ch.Qos(c.consumer.Prefetch, 0, false); err != nil {
+	if c.consumer.QOSPrefetch > 0 {
+		if err := ch.Qos(c.consumer.QOSPrefetch, 0, false); err != nil {
 			return fmt.Errorf("%w: set prefetch: %v", ErrConsumerStartFailed, err)
 		}
 	}
