@@ -63,7 +63,6 @@ on:
           - pkg/hostaddr
           - pkg/interceptors
           - pkg/logging
-          - pkg/obscureid
           - pkg/presign
           - pkg/safemap
           - pkg/watcher
