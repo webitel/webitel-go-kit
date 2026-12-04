@@ -115,10 +115,14 @@ func TestRunReturnsOnCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
+	le := testElector(t)
+	le.heartbeat.Store(time.Now().Add(-time.Minute).UnixNano())
+
 	started := false
-	testElector(t).Run(ctx, func(context.Context) error { started = true; return nil }, func() {})
+	le.Run(ctx, func(context.Context) error { started = true; return nil }, func() {})
 
 	assert.False(t, started, "no leader work without leadership")
+	assert.NoError(t, le.HealthCheck(t.Context()), "a stopped election is not a stalled one")
 }
 
 // fakeConsulElector points an elector at h; once the test ends nothing it started may be left running.

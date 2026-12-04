@@ -98,6 +98,8 @@ func LeaderKey(serviceName string) string {
 
 // Run blocks and keeps trying to acquire leadership until ctx is done.
 func (le *LeaderElector) Run(ctx context.Context, onStart func(ctx context.Context) error, onStop func()) {
+	defer le.heartbeat.Store(0)
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -113,7 +115,7 @@ func (le *LeaderElector) Run(ctx context.Context, onStart func(ctx context.Conte
 
 // HealthCheck fails when the election loop has not moved for longer than its own
 // cadence allows, as when a term's work does not return once canceled. It passes
-// before Run.
+// before Run and after Run returns.
 func (le *LeaderElector) HealthCheck(context.Context) error {
 	ns := le.heartbeat.Load()
 	if ns == 0 {
