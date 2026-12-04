@@ -48,6 +48,26 @@ func (s *SafeMap[Key, Value]) Set(key Key, value Value) {
 	s.store[key] = value
 }
 
+// LoadOrStore stores value when key is absent.
+// The existing value is left unchanged when the key is already present.
+// loaded is true when the key was already present.
+func (s *SafeMap[Key, Value]) LoadOrStore(key Key, value Value) (actual Value, loaded bool) {
+	if s == nil {
+		var zero Value
+		return zero, false
+	}
+	s.Lock()
+	defer s.Unlock()
+	if s.store == nil {
+		s.store = make(map[Key]Value)
+	}
+	if existing, ok := s.store[key]; ok {
+		return existing, true
+	}
+	s.store[key] = value
+	return value, false
+}
+
 // Range iterates over all key-value pairs in the map, calling the callback function for each pair.
 // If the callback function returns an error, iteration stops and the error is returned.
 func (s *SafeMap[Key, Value]) Range(callback func(Key, Value) error) error {
