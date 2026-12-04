@@ -10,7 +10,7 @@ import (
 	"github.com/webitel/webitel-go-kit/cmd/protoc-gen-go-webitel/internal"
 )
 
-const version = "1.0.0"
+const version = "1.1.0"
 
 func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")

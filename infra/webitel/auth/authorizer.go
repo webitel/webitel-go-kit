@@ -12,22 +12,19 @@ import (
 // Authorizer authenticates a call and checks it against the generated WebitelAPI map.
 type Authorizer struct {
 	client *Client
-	rules  rules
+	rules  Rules
 }
 
-// NewAuthorizer parses the generated WebitelAPI variable.
-// It fails if no method in it can be authorized.
-func NewAuthorizer(c *Client, webitelAPI any) (*Authorizer, error) {
+// NewAuthorizer takes the generated WebitelAPI variable.
+func NewAuthorizer(c *Client, rules Rules) (*Authorizer, error) {
 	if c == nil {
 		return nil, fmt.Errorf("auth: nil Client")
 	}
-
-	r, err := parseRules(webitelAPI)
-	if err != nil {
-		return nil, err
+	if rules == nil {
+		return nil, fmt.Errorf("auth: nil Rules")
 	}
 
-	return &Authorizer{client: c, rules: r}, nil
+	return &Authorizer{client: c, rules: rules}, nil
 }
 
 // Authorize has the shape of go-grpc-middleware's AuthFunc: the session of the
@@ -38,7 +35,7 @@ func (a *Authorizer) Authorize(ctx context.Context) (context.Context, error) {
 		return nil, ErrMethodUnknown
 	}
 
-	r, ok := a.rules.lookup(method)
+	r, ok := lookup(a.rules, method)
 	if !ok {
 		// Fail closed on methods the map does not describe.
 		return nil, ErrMethodUnknown

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 type (
@@ -38,33 +37,20 @@ var testAPI = genServicesInfo{
 	"NoClass": {WebitelMethods: map[string]genMethod{"Do": {Access: 1}}},
 }
 
-func TestParseRules(t *testing.T) {
-	r, err := parseRules(testAPI)
-	require.NoError(t, err)
-	assert.Len(t, r, 2)
-
-	_, err = parseRules("not a map")
-	assert.Error(t, err)
-
-	_, err = parseRules(genServicesInfo{})
-	assert.Error(t, err)
-
-	_, err = parseRules(nil)
-	assert.Error(t, err)
-
-	// A renamed field decodes to zero values: the map is non-empty but unusable.
-	type renamed struct {
-		Class   string
-		Methods map[string]struct{ Access int }
+func (s genServicesInfo) Rule(service, method string) (class string, licenses []string, action int, ok bool) {
+	svc, ok := s[service]
+	if !ok || svc.ObjClass == "" {
+		return "", nil, 0, false
 	}
-	_, err = parseRules(map[string]renamed{"Forms": {Class: "forms", Methods: map[string]struct{ Access int }{"Search": {Access: 1}}}})
-	assert.ErrorContains(t, err, "ObjClass")
+	m, ok := svc.WebitelMethods[method]
+	if !ok {
+		return "", nil, 0, false
+	}
+
+	return svc.ObjClass, svc.AdditionalLicenses, m.Access, true
 }
 
 func TestLookup(t *testing.T) {
-	r, err := parseRules(testAPI)
-	require.NoError(t, err)
-
 	tests := []struct {
 		method string
 		want   rule
@@ -84,7 +70,7 @@ func TestLookup(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.method, func(t *testing.T) {
-			got, ok := r.lookup(tt.method)
+			got, ok := lookup(testAPI, tt.method)
 			assert.Equal(t, tt.ok, ok)
 			assert.Equal(t, tt.want, got)
 		})
