@@ -201,8 +201,8 @@ func (c *Client) multiDCService(ctx context.Context, service string, index uint6
 		for _, in := range inst {
 			if in.Metadata == nil {
 				in.Metadata = make(map[string]string, 1)
-				in.Metadata["dc"] = dc
 			}
+			in.Metadata["dc"] = dc
 
 			instances = append(instances, in)
 			opts.WaitIndex = m.LastIndex

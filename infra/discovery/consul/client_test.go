@@ -2,7 +2,13 @@ package consul
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -515,5 +521,95 @@ func BenchmarkGrpcEndpointsBuilder(b *testing.B) {
 
 	for b.Loop() {
 		_ = grpcEndpointsBuilder(taggedAddresses, "localhost", 9090)
+	}
+}
+
+func newCatalogAgent(t *testing.T, entries map[string][]*api.ServiceEntry, index uint64) *api.Client {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body any
+
+		switch {
+		case r.URL.Path == "/v1/catalog/datacenters":
+			dcs := make([]string, 0, len(entries))
+			for dc := range entries {
+				dcs = append(dcs, dc)
+			}
+			slices.Sort(dcs)
+			body = dcs
+		case strings.HasPrefix(r.URL.Path, "/v1/health/service/"):
+			list := entries[r.URL.Query().Get("dc")]
+			if list == nil {
+				list = []*api.ServiceEntry{}
+			}
+			body = list
+		default:
+			http.NotFound(w, r)
+
+			return
+		}
+
+		w.Header().Set("X-Consul-Index", strconv.FormatUint(index, 10))
+		if err := json.NewEncoder(w).Encode(body); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := api.NewClient(&api.Config{Address: srv.URL})
+	require.NoError(t, err)
+
+	return client
+}
+
+func TestClientMultiDCService(t *testing.T) {
+	entry := func(id string, meta map[string]string) *api.ServiceEntry {
+		return &api.ServiceEntry{Service: &api.AgentService{
+			ID:      id,
+			Service: "svc",
+			Address: "10.0.0.1",
+			Port:    8080,
+			Meta:    meta,
+		}}
+	}
+
+	tests := []struct {
+		name    string
+		entries map[string][]*api.ServiceEntry
+		want    map[string]map[string]string
+	}{
+		{
+			name:    "meta without dc",
+			entries: map[string][]*api.ServiceEntry{"dc1": {entry("a", map[string]string{"zone": "z1"})}},
+			want:    map[string]map[string]string{"a": {"zone": "z1", "dc": "dc1"}},
+		},
+		{
+			name:    "stale dc",
+			entries: map[string][]*api.ServiceEntry{"dc1": {entry("c", map[string]string{"dc": "stale"})}},
+			want:    map[string]map[string]string{"c": {"dc": "dc1"}},
+		},
+		{
+			name:    "nil meta",
+			entries: map[string][]*api.ServiceEntry{"dc2": {entry("b", nil)}},
+			want:    map[string]map[string]string{"b": {"dc": "dc2"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestClient()
+			c.dc = MultiDataCenter
+			c.client = newCatalogAgent(t, tt.entries, 42)
+
+			got, _, err := c.GetService(context.Background(), "svc", 0, true)
+			require.NoError(t, err)
+
+			meta := make(map[string]map[string]string, len(got))
+			for _, in := range got {
+				meta[in.Id] = in.Metadata
+			}
+			assert.Equal(t, tt.want, meta)
+		})
 	}
 }
