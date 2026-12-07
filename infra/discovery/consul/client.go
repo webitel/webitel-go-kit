@@ -282,10 +282,11 @@ func (c *Client) buildRegistration(svc *discovery.ServiceInstance) (*api.AgentSe
 		}
 	}
 
-	tags := append([]string{fmt.Sprintf("version=%s", svc.Version)}, c.tags...)
-	if len(c.tags) > 0 {
-		tags = append(tags, c.tags...)
+	tags := make([]string, 0, len(c.tags)+1)
+	if svc.Version != "" {
+		tags = append(tags, "version="+svc.Version)
 	}
+	tags = append(tags, c.tags...)
 
 	//[A]gent [S]ervice [R]egistration
 	asr := new(api.AgentServiceRegistration)
@@ -293,7 +294,7 @@ func (c *Client) buildRegistration(svc *discovery.ServiceInstance) (*api.AgentSe
 		asr.ID = svc.Id
 		asr.Name = svc.Name
 		asr.Meta = svc.Metadata
-		asr.Tags = c.tags
+		asr.Tags = tags
 		asr.TaggedAddresses = addresses
 	}
 

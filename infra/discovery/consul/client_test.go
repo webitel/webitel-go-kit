@@ -415,21 +415,53 @@ func TestApplyChecksWithCustomChecks(t *testing.T) {
 }
 
 func TestBuildRegistrationTagHandling(t *testing.T) {
-	client := newTestClient()
-	client.tags = []string{"env=prod", "region=us"}
-
-	svc := &discovery.ServiceInstance{
-		Id:        "test-service-1",
-		Name:      "test-service",
-		Version:   "1.0.0",
-		Endpoints: []string{"grpc://localhost:8080"},
+	tests := []struct {
+		name    string
+		tags    []string
+		version string
+		want    []string
+	}{
+		{
+			name:    "version and tags",
+			tags:    []string{"env=prod", "region=us"},
+			version: "1.0.0",
+			want:    []string{"version=1.0.0", "env=prod", "region=us"},
+		},
+		{
+			name:    "version only",
+			tags:    []string{},
+			version: "1.0.0",
+			want:    []string{"version=1.0.0"},
+		},
+		{
+			name:    "tags without version",
+			tags:    []string{"env=prod"},
+			version: "",
+			want:    []string{"env=prod"},
+		},
 	}
 
-	asr, _, err := client.buildRegistration(svc)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newTestClient()
+			client.tags = tt.tags
 
-	require.NoError(t, err)
-	assert.Contains(t, asr.Tags, "env=prod")
-	assert.Contains(t, asr.Tags, "region=us")
+			svc := &discovery.ServiceInstance{
+				Id:        "test-service-1",
+				Name:      "test-service",
+				Version:   tt.version,
+				Endpoints: []string{"grpc://localhost:8080"},
+			}
+
+			asr, _, err := client.buildRegistration(svc)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, asr.Tags)
+			if tt.version != "" {
+				assert.Equal(t, tt.version, versionBuilder(asr.Tags))
+			}
+		})
+	}
 }
 
 func TestGrpcEndpointsBuilderAllSkippedSchemes(t *testing.T) {
