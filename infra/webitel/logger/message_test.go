@@ -3,52 +3,41 @@ package logger
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestMessageMarshaling(t *testing.T) {
-	type args struct {
-		userId     int64
-		userIp     string
-		recordId   string
-		recordBody any
-	}
+func TestMessageJSON(t *testing.T) {
+	update := newTestMessage()
+	update.OperationID = "op"
 
-	type record struct {
-		Id   string `json:"id"`
-		Name string `json:"name"`
-	}
+	del, err := NewDeleteMessage(10, "10.0.0.1", "7")
+	require.NoError(t, err)
+	del.Date = 1
+
 	tests := []struct {
-		name    string
-		args    args
-		wantErr bool
+		name string
+		msg  *Message
+		want string
 	}{
 		{
-			name: "Test record marshal",
-			args: args{
-				userId:   10454,
-				userIp:   "192.168.0.1",
-				recordId: "1",
-				recordBody: &record{
-					Id:   "1",
-					Name: "name",
-				},
-			},
-			wantErr: false,
+			name: "update",
+			msg:  update,
+			want: `{"records":[{"id":"7","newState":{"name":"x"}}],"requiredFields":{"userId":10,"userIp":"10.0.0.1","date":1733400000,"action":"update","operationId":"op"}}`,
+		},
+		{
+			name: "delete",
+			msg:  del,
+			want: `{"records":[{"id":"7"}],"requiredFields":{"userId":10,"userIp":"10.0.0.1","date":1,"action":"delete","operationId":""}}`,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := NewUpdateMessage(tt.args.userId, tt.args.userIp, tt.args.recordId, tt.args.recordBody)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("NewUpdateMessage() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			body, err := json.Marshal(got)
-			if err != nil {
-				t.Errorf("NewUpdateMessage() error = %v", err)
-				return
-			}
-			t.Log(string(body))
+			body, err := json.Marshal(tt.msg)
+
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(body))
 		})
 	}
 }

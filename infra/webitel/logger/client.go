@@ -1,3 +1,5 @@
+// Package logger publishes the audit log of object changes to the logger
+// exchange, from which the logger service stores it.
 package logger
 
 import (
@@ -5,130 +7,144 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"github.com/google/uuid"
+	amqp "github.com/rabbitmq/amqp091-go"
 )
 
+// Action is the kind of change a Message describes.
 type Action string
 
+// String returns the action as it is written to the message.
 func (a Action) String() string {
 	return string(a)
 }
 
+// Actions of a Message.
 const (
 	CreateAction Action = "create"
 	UpdateAction Action = "update"
 	DeleteAction Action = "delete"
 	ReadAction   Action = "read"
-
-	ExhchangeName = "logger"
 )
 
-type Logger struct {
+// Exchange is the exchange that receives all messages.
+const Exchange = "logger"
+
+// Publisher sends a message to an exchange. It is satisfied by Publisher of
+// infra/pubsub/rabbitmq.
+type Publisher interface {
+	Publish(ctx context.Context, exchange, routingKey string, body []byte, headers amqp.Table) error
+}
+
+// Client publishes audit messages to Exchange.
+type Client struct {
 	publisher Publisher
 }
-type ObjectedLogger struct {
+
+// ObjectClient is a Client bound to one object class.
+type ObjectClient struct {
 	objClass string
-	parent   *Logger
-}
-type LoggerOpts func(*Logger) error
-
-type Publisher interface {
-	Publish(ctx context.Context, exchange string, routingKey string, body []byte) error
+	client   *Client
 }
 
-func WithPublisher(publisher Publisher) LoggerOpts {
-	return func(client *Logger) error {
+// Option configures a Client.
+type Option func(*Client) error
+
+// WithPublisher sets the publisher of the Client.
+func WithPublisher(publisher Publisher) Option {
+	return func(c *Client) error {
 		if publisher == nil {
 			return errors.New("publisher is nil")
 		}
-		client.publisher = publisher
+		c.publisher = publisher
 		return nil
 	}
 }
 
-func New(pub Publisher, opts ...LoggerOpts) (*Logger, error) {
-	var err error
-	logger := &Logger{
-		publisher: pub,
-	}
+// New returns a Client that publishes through pub, unless an Option replaces it.
+func New(pub Publisher, opts ...Option) (*Client, error) {
+	c := &Client{publisher: pub}
 	for _, opt := range opts {
-		err = opt(logger)
-		if err != nil {
+		if err := opt(c); err != nil {
 			return nil, err
 		}
 	}
-	if logger.publisher == nil {
+	if c.publisher == nil {
 		return nil, errors.New("publisher is nil")
 	}
-	return logger, nil
+	return c, nil
 }
 
-func (l *Logger) GetObjectedLogger(object string) (*ObjectedLogger, error) {
-	if object == "" {
+// ForObject returns the Client bound to the object class objClass.
+func (c *Client) ForObject(objClass string) (*ObjectClient, error) {
+	if objClass == "" {
 		return nil, errors.New("object required")
 	}
-	return &ObjectedLogger{
-		objClass: object,
-		parent:   l,
+	return &ObjectClient{
+		objClass: objClass,
+		client:   c,
 	}, nil
 }
 
-func (l *Logger) SendContext(ctx context.Context, domainId int64, object string, message *Message) (operationId string, err error) {
-	if object == "" {
+// Send validates message and publishes it for the object class objClass of the
+// domain domainID. It sets the operation ID of message.
+func (c *Client) Send(ctx context.Context, domainID int64, objClass string, message *Message) (operationID string, err error) {
+	if objClass == "" {
 		return "", errors.New("no object")
 	}
 	if message == nil {
 		return "", errors.New("message required")
 	}
-	if domainId <= 0 {
+	if domainID <= 0 {
 		return "", errors.New("domain required")
 	}
-	err = ValidateMessage(message)
-	if err != nil {
+	if err = ValidateMessage(message); err != nil {
 		return "", err
 	}
-	message.OperationId = uuid.NewString()
+	message.OperationID = uuid.NewString()
 	body, err := json.Marshal(message)
 	if err != nil {
-		return operationId, err
+		return operationID, err
 	}
-	err = l.publisher.Publish(ctx, ExhchangeName, formatKey(domainId, object), body)
-	if err != nil {
-		return operationId, err
+	if err = c.publisher.Publish(ctx, Exchange, formatKey(domainID, objClass), body, nil); err != nil {
+		return operationID, err
 	}
-	return operationId, nil
+	return operationID, nil
 }
 
-func (l *ObjectedLogger) SendContext(ctx context.Context, domainId int64, message *Message) (operationId string, err error) {
-	if l == nil {
+// Send publishes message for the object class of c; see Client.Send.
+func (c *ObjectClient) Send(ctx context.Context, domainID int64, message *Message) (operationID string, err error) {
+	if c == nil {
 		return "", errors.New("logger is nil")
 	}
-	if l.parent == nil {
+	if c.client == nil {
 		return "", errors.New("no parent logger")
 	}
 
-	return l.parent.SendContext(ctx, domainId, l.objClass, message)
+	return c.client.Send(ctx, domainID, c.objClass, message)
 }
 
-func (l *ObjectedLogger) GetObjClass() string {
-	return l.objClass
+// ObjClass returns the object class of c.
+func (c *ObjectClient) ObjClass() string {
+	return c.objClass
 }
 
-// region UTILITY
-
-func formatKey(domainId int64, objClass string) string {
-	return fmt.Sprintf("logger.%d.%s", domainId, objClass)
+func formatKey(domainID int64, objClass string) string {
+	return fmt.Sprintf("logger.%d.%s", domainID, objClass)
 }
 
+// ValidateMessage reports whether message has everything the logger service
+// requires.
 func ValidateMessage(message *Message) error {
 	var errs []error
 	if message == nil {
 		return errors.New("message required")
 	}
-	if message.UserIp == "" {
+	if message.UserIP == "" {
 		errs = append(errs, errors.New("user ip required"))
 	}
-	if message.UserId <= 0 {
+	if message.UserID <= 0 {
 		errs = append(errs, errors.New("user id required"))
 	}
 	if message.Date <= 0 {
@@ -150,5 +166,3 @@ func ValidateMessage(message *Message) error {
 	}
 	return errors.Join(errs...)
 }
-
-// endregion
