@@ -1,4 +1,4 @@
-package fts_client
+package fts
 
 const exchange = "fts-stock"
 

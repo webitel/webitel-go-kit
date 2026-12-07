@@ -40,7 +40,7 @@ on:
           - infra/discovery
           - infra/discovery/fx
           - infra/errors
-          - infra/fts_client
+          - infra/webitel/fts
           - infra/health
           - infra/health/fx
           - infra/httpproxy

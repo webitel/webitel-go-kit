@@ -1,4 +1,4 @@
-package fts_client
+package fts
 
 import (
 	"encoding/json"
@@ -25,7 +25,7 @@ type Message struct {
 func (id *MessageId) UnmarshalJSON(data []byte) error {
 	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return fmt.Errorf("cannot unmarshal MessageId: %w", err)
+		return fmt.Errorf("fts: cannot unmarshal MessageId: %w", err)
 	}
 
 	switch raw.(type) {
