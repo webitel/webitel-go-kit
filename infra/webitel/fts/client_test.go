@@ -1,17 +1,113 @@
 package fts
 
-import "testing"
+import (
+	"context"
+	"testing"
 
-type pubsub struct {
+	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type ctxKey struct{}
+
+type recordingPublisher struct {
+	calls      int
+	ctx        context.Context
+	exchange   string
+	routingKey string
+	body       []byte
+	headers    amqp.Table
+	err        error
 }
 
-func (p *pubsub) Send(exchange string, rk string, body []byte) error {
-	return nil
+func (p *recordingPublisher) Publish(ctx context.Context, exchange, routingKey string, body []byte, headers amqp.Table) error {
+	p.calls++
+	p.ctx = ctx
+	p.exchange = exchange
+	p.routingKey = routingKey
+	p.body = body
+	p.headers = headers
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return p.err
 }
 
 func TestClient(t *testing.T) {
-	c := New(&pubsub{})
-	c.Create(1, "aaa", 1, map[string]any{
-		"a": "a",
-	})
+	ctx := context.WithValue(context.Background(), ctxKey{}, "req-1")
+	row := map[string]any{"subject": "printer"}
+
+	tests := []struct {
+		name       string
+		call       func(c *Client) error
+		routingKey string
+		body       string
+	}{
+		{
+			name:       "create",
+			call:       func(c *Client) error { return c.Create(ctx, 1, "cases", int64(5), row) },
+			routingKey: "create",
+			body:       `{"id":"5","domain_id":1,"object_name":"cases","body":{"subject":"printer"}}`,
+		},
+		{
+			name:       "update",
+			call:       func(c *Client) error { return c.Update(ctx, 1, "cases", int64(5), row) },
+			routingKey: "update",
+			body:       `{"id":"5","domain_id":1,"object_name":"cases","body":{"subject":"printer"}}`,
+		},
+		{
+			name:       "delete numeric id",
+			call:       func(c *Client) error { return c.Delete(ctx, 1, "cases", int64(5)) },
+			routingKey: "delete",
+			body:       `{"id":"5","domain_id":1,"object_name":"cases"}`,
+		},
+		{
+			name:       "delete string id",
+			call:       func(c *Client) error { return c.Delete(ctx, 1, "cases", "a-1") },
+			routingKey: "delete",
+			body:       `{"id":"a-1","domain_id":1,"object_name":"cases"}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pub := &recordingPublisher{}
+
+			require.NoError(t, tt.call(New(pub)))
+
+			assert.Equal(t, 1, pub.calls)
+			assert.Equal(t, "fts-stock", pub.exchange)
+			assert.Equal(t, tt.routingKey, pub.routingKey)
+			assert.JSONEq(t, tt.body, string(pub.body))
+			assert.Nil(t, pub.headers)
+			assert.Equal(t, "req-1", pub.ctx.Value(ctxKey{}))
+		})
+	}
+}
+
+func TestClientPublisherError(t *testing.T) {
+	pub := &recordingPublisher{err: assert.AnError}
+
+	err := New(pub).Create(context.Background(), 1, "cases", 1, map[string]any{"a": 1})
+
+	require.ErrorIs(t, err, assert.AnError)
+}
+
+func TestClientMarshalError(t *testing.T) {
+	pub := &recordingPublisher{}
+
+	err := New(pub).Create(context.Background(), 1, "cases", 1, make(chan int))
+
+	require.Error(t, err)
+	assert.Zero(t, pub.calls)
+}
+
+func TestClientCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := New(&recordingPublisher{}).Delete(ctx, 1, "cases", 1)
+
+	require.ErrorIs(t, err, context.Canceled)
 }

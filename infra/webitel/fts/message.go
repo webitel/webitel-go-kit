@@ -5,55 +5,60 @@ import (
 	"fmt"
 )
 
+// Routing keys of the messages published to Exchange.
 const (
 	MessageCreate = "create"
 	MessageUpdate = "update"
 	MessageDelete = "delete"
 )
 
-type MessageId string
+// MessageID is the object identifier. It is always a string; a JSON number
+// is accepted when decoding.
+type MessageID string
 
+// Message is the body of a message published to Exchange.
 type Message struct {
-	Id         MessageId       `json:"id"`
-	DomainId   int64           `json:"domain_id,omitempty"`
+	ID         MessageID       `json:"id"`
+	DomainID   int64           `json:"domain_id,omitempty"`
 	ObjectName string          `json:"object_name,omitempty"`
 	Date       int64           `json:"date,omitempty"`
 	Body       json.RawMessage `json:"body,omitempty"`
-	data       []byte
 }
 
-func (id *MessageId) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON decodes a JSON string or number into the id.
+func (id *MessageID) UnmarshalJSON(data []byte) error {
 	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return fmt.Errorf("cannot unmarshal MessageId: %w", err)
+		return fmt.Errorf("cannot unmarshal MessageID: %w", err)
 	}
 
-	switch raw.(type) {
-	case float64:
-		raw = int64(raw.(float64))
+	if f, ok := raw.(float64); ok {
+		raw = int64(f)
 	}
 
-	*id = MessageId(fmt.Sprintf("%v", raw))
+	*id = MessageID(fmt.Sprintf("%v", raw))
 	return nil
 }
 
-func NewMessageId(v any) MessageId {
-	return MessageId(fmt.Sprintf("%v", v))
+// NewMessageID returns the id formatted from v.
+func NewMessageID(v any) MessageID {
+	return MessageID(fmt.Sprintf("%v", v))
 }
 
-func NewMessageJSON(domainId int64, objectName string, id any, row any) ([]byte, error) {
-	var err error
+// NewMessageJSON encodes a Message for the object id; row, if not nil, becomes
+// its body.
+func NewMessageJSON(domainID int64, objectName string, id, row any) ([]byte, error) {
 	m := Message{
-		Id:         NewMessageId(id),
-		DomainId:   domainId,
+		ID:         NewMessageID(id),
+		DomainID:   domainID,
 		ObjectName: objectName,
-		Body:       nil,
 	}
 	if row != nil {
-		m.Body, err = json.Marshal(row)
+		body, err := json.Marshal(row)
 		if err != nil {
 			return nil, err
 		}
+		m.Body = body
 	}
 
 	return json.Marshal(m)
