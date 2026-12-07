@@ -5,48 +5,47 @@ import (
 )
 
 type RequiredFields struct {
-	UserId      int    `json:"userId"`
-	UserIp      string `json:"userIp"`
+	UserID      int    `json:"userId"` //nolint:tagliatelle // wire format read by the logger service
+	UserIP      string `json:"userIp"` //nolint:tagliatelle // wire format read by the logger service
 	Date        int64  `json:"date"`
 	Action      string `json:"action"`
-	OperationId string `json:"operationId"`
+	OperationID string `json:"operationId"` //nolint:tagliatelle // wire format read by the logger service
 }
 
 type Record struct {
-	Id       string `json:"id,omitempty"`
-	NewState any    `json:"newState,omitempty"`
+	ID       string `json:"id,omitempty"`
+	NewState any    `json:"newState,omitempty"` //nolint:tagliatelle // wire format read by the logger service
 }
 
 type Message struct {
-	Records        []*Record `json:"records,omitempty"`
-	RequiredFields `json:"requiredFields"`
+	RequiredFields `json:"requiredFields"` //nolint:tagliatelle // wire format read by the logger service
+
+	Records []*Record `json:"records,omitempty"`
 }
 
-type MessageOpts func(*Message) error
-
-func NewMessage(userId int64, userIp string, action Action, recordId string, recordBody any) (*Message, error) {
+func NewMessage(userID int64, userIP string, action Action, recordID string, recordBody any) *Message {
 	return &Message{
 		RequiredFields: RequiredFields{
-			UserId: int(userId),
-			UserIp: userIp,
+			UserID: int(userID),
+			UserIP: userIP,
 			Date:   time.Now().Unix(),
 			Action: action.String(),
 		},
 		Records: []*Record{{
-			Id:       recordId,
+			ID:       recordID,
 			NewState: recordBody,
 		}},
-	}, nil
+	}
 }
 
-func NewCreateMessage(userId int64, userIp string, recordId string, recordBody any) (*Message, error) {
-	return NewMessage(userId, userIp, CreateAction, recordId, recordBody)
+func NewCreateMessage(userID int64, userIP, recordID string, recordBody any) *Message {
+	return NewMessage(userID, userIP, CreateAction, recordID, recordBody)
 }
 
-func NewUpdateMessage(userId int64, userIp string, recordId string, recordBody any) (*Message, error) {
-	return NewMessage(userId, userIp, UpdateAction, recordId, recordBody)
+func NewUpdateMessage(userID int64, userIP, recordID string, recordBody any) *Message {
+	return NewMessage(userID, userIP, UpdateAction, recordID, recordBody)
 }
 
-func NewDeleteMessage(userId int64, userIp string, recordId string) (*Message, error) {
-	return NewMessage(userId, userIp, DeleteAction, recordId, nil)
+func NewDeleteMessage(userID int64, userIP, recordID string) *Message {
+	return NewMessage(userID, userIP, DeleteAction, recordID, nil)
 }
