@@ -1,4 +1,4 @@
-package client
+package logger
 
 import (
 	"context"
@@ -39,7 +39,7 @@ type Publisher interface {
 func WithPublisher(publisher Publisher) LoggerOpts {
 	return func(client *Logger) error {
 		if publisher == nil {
-			return errors.New("publisher is nil")
+			return errors.New("logger: publisher is nil")
 		}
 		client.publisher = publisher
 		return nil
@@ -58,14 +58,14 @@ func New(pub Publisher, opts ...LoggerOpts) (*Logger, error) {
 		}
 	}
 	if logger.publisher == nil {
-		return nil, errors.New("publisher is nil")
+		return nil, errors.New("logger: publisher is nil")
 	}
 	return logger, nil
 }
 
 func (l *Logger) GetObjectedLogger(object string) (*ObjectedLogger, error) {
 	if object == "" {
-		return nil, errors.New("object required")
+		return nil, errors.New("logger: object required")
 	}
 	return &ObjectedLogger{
 		objClass: object,
@@ -75,13 +75,13 @@ func (l *Logger) GetObjectedLogger(object string) (*ObjectedLogger, error) {
 
 func (l *Logger) SendContext(ctx context.Context, domainId int64, object string, message *Message) (operationId string, err error) {
 	if object == "" {
-		return "", errors.New("no object")
+		return "", errors.New("logger: no object")
 	}
 	if message == nil {
-		return "", errors.New("message required")
+		return "", errors.New("logger: message required")
 	}
 	if domainId <= 0 {
-		return "", errors.New("domain required")
+		return "", errors.New("logger: domain required")
 	}
 	err = ValidateMessage(message)
 	if err != nil {
@@ -101,10 +101,10 @@ func (l *Logger) SendContext(ctx context.Context, domainId int64, object string,
 
 func (l *ObjectedLogger) SendContext(ctx context.Context, domainId int64, message *Message) (operationId string, err error) {
 	if l == nil {
-		return "", errors.New("logger is nil")
+		return "", errors.New("logger: logger is nil")
 	}
 	if l.parent == nil {
-		return "", errors.New("no parent logger")
+		return "", errors.New("logger: no parent logger")
 	}
 
 	return l.parent.SendContext(ctx, domainId, l.objClass, message)
@@ -123,7 +123,7 @@ func formatKey(domainId int64, objClass string) string {
 func ValidateMessage(message *Message) error {
 	var errs []error
 	if message == nil {
-		return errors.New("message required")
+		return errors.New("logger: message required")
 	}
 	if message.UserIp == "" {
 		errs = append(errs, errors.New("user ip required"))
@@ -143,12 +143,12 @@ func ValidateMessage(message *Message) error {
 		}
 	case DeleteAction.String():
 	default:
-		return errors.New("invalid action")
+		return errors.New("logger: invalid action")
 	}
 	if len(errs) == 0 {
 		return nil
 	}
-	return errors.Join(errs...)
+	return fmt.Errorf("logger: invalid message: %w", errors.Join(errs...))
 }
 
 // endregion

@@ -44,7 +44,7 @@ on:
           - infra/health
           - infra/health/fx
           - infra/httpproxy
-          - infra/logger_client
+          - infra/webitel/logger
           - infra/otel
           - infra/pgw
           - infra/pgw/fx
