@@ -29,8 +29,8 @@ github.com/webitel/webitel-go-kit/infra/pgw v1.1.0 h1:DBwhI9VebfVnCZgsoq1xHWilGv
 github.com/webitel/webitel-go-kit/infra/pgw v1.1.0/go.mod h1:EafvTaTi8vTK1LZVuB22IambXrfqYYlfFKndvQMz4gI=
 github.com/webitel/webitel-go-kit/pkg/errors v0.2.0 h1:VKR8Hk1e/9QhTvL6+8iidx5vEG8qhJ8rbSWELR5EG00=
 github.com/webitel/webitel-go-kit/pkg/errors v0.2.0/go.mod h1:v6cQFLuiwx6vHJuRo+TNi7qMEg3iymI1isoG0eKLW1E=
-github.com/webitel/webitel-go-kit/pkg/safemap v0.1.1-0.20260617101709-72b6b829c7ef h1:fQ7a4mqj2jXz/6AnBU6yfCxMVn7XJcTryQCwz+nAD0Y=
-github.com/webitel/webitel-go-kit/pkg/safemap v0.1.1-0.20260617101709-72b6b829c7ef/go.mod h1:0mRzFyKLNDA+WAiWPHPdURYvdCJ1nGdPELZaeuJwJxE=
+github.com/webitel/webitel-go-kit/pkg/safemap v0.2.0 h1:8k7yWNiFrzb773snhTEJoCgoe3X9tMhe8xCvgu3Gwak=
+github.com/webitel/webitel-go-kit/pkg/safemap v0.2.0/go.mod h1:0mRzFyKLNDA+WAiWPHPdURYvdCJ1nGdPELZaeuJwJxE=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=
 go.uber.org/dig v1.19.0/go.mod h1:Us0rSJiThwCv2GteUN0Q7OKvU7n5J4dxZ9JKUXozFdE=
 go.uber.org/fx v1.24.0 h1:wE8mruvpg2kiiL1Vqd0CC+tr0/24XIB10Iwp2lLWzkg=
