@@ -2,51 +2,50 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"testing"
 )
 
-var noopPub = &FprintfPublisher{}
+var noopPub = &nopPublisher{}
 
-type FprintfPublisher struct{}
+type nopPublisher struct{}
 
-func (f *FprintfPublisher) Publish(_ context.Context, routingKey string, body []byte, _ map[string]any) error {
-	fmt.Printf("publish routing key: %s, body: %s\n", routingKey, body)
+func (p *nopPublisher) Publish(_ context.Context, _ string, _ string, _ []byte) error {
 	return nil
 }
 
 func TestNewLoggerClient(t *testing.T) {
-	type args struct {
-		opts []LoggerOpts
-	}
 	tests := []struct {
 		name    string
-		args    args
-		want    *Logger
+		pub     Publisher
+		opts    []LoggerOpts
 		wantErr bool
 	}{
 		{
-			name: "successful creation",
-			args: args{
-				opts: []LoggerOpts{
-					WithPublisher(noopPub),
-				},
-			},
-			want:    nil,
+			name:    "publisher as argument",
+			pub:     noopPub,
 			wantErr: false,
 		},
 		{
-			name: "failed creation",
-			args: args{
-				opts: nil,
-			},
-			want:    nil,
+			name:    "publisher via option",
+			pub:     nil,
+			opts:    []LoggerOpts{WithPublisher(noopPub)},
+			wantErr: false,
+		},
+		{
+			name:    "no publisher",
+			pub:     nil,
+			wantErr: true,
+		},
+		{
+			name:    "nil publisher option",
+			pub:     noopPub,
+			opts:    []LoggerOpts{WithPublisher(nil)},
 			wantErr: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := New(tt.args.opts...)
+			_, err := New(tt.pub, tt.opts...)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("New() error = %v, wantErr %v", err, tt.wantErr)
 				return
