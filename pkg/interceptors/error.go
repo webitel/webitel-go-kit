@@ -39,13 +39,31 @@ func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServe
 
 	var (
 		grpcCode codes.Code
+		detail   = err.Error()
 		httpCode int
 		id       string
 	)
 
 	slog.ErrorContext(ctx, err.Error())
 
-	switch grpcCode = errors.Code(err); grpcCode {
+	if _, ok := errors.Lookup(err, errors.ErrKeyCode); ok {
+		grpcCode = errors.Code(err)
+	} else if st, ok := status.FromError(err); ok {
+		var gs interface{ GRPCStatus() *status.Status }
+		if errors.As(err, &gs) {
+			inner := gs.GRPCStatus()
+			var body rpcError
+			if json.Unmarshal([]byte(inner.Message()), &body) == nil && body.Id != "" {
+				return inner.Err()
+			}
+		}
+		grpcCode = st.Code()
+		detail = st.Message()
+	} else {
+		grpcCode = codes.Internal
+	}
+
+	switch grpcCode {
 	case codes.Unauthenticated:
 		httpCode = http.StatusUnauthorized
 		id = "api.process.unauthenticated"
@@ -65,7 +83,7 @@ func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServe
 
 	grpcErr := &rpcError{
 		Id:     id,
-		Detail: err.Error(),
+		Detail: detail,
 		Code:   int32(httpCode),
 		Status: http.StatusText(httpCode),
 	}

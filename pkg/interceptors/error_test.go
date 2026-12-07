@@ -2,39 +2,112 @@ package interceptors
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/webitel/webitel-go-kit/pkg/errors"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-func Test_logAndReturnGRPCError(t *testing.T) {
+func TestUnaryServerErrorInterceptor(t *testing.T) {
+	const gatewayJSON = `{"id":"storage.file.not_found","detail":"file 7 not found","code":404,"status":"Not Found"}`
+
 	tests := []struct {
-		name string // description of this test case
-		// Named input parameters for target function.
-		err     error
-		info    *grpc.UnaryServerInfo
-		wantErr bool
+		name        string
+		err         error
+		wantCode    codes.Code
+		wantBody    rpcError
+		wantMessage string
 	}{
 		{
-			name: "error without cause",
-			err:  errors.New("test error"),
-			info: &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"},
-			wantErr: true,
+			name:     "pkg errors with code",
+			err:      errors.InvalidArgument("name is required"),
+			wantCode: codes.InvalidArgument,
+			wantBody: rpcError{Id: "api.process.bad_args", Detail: "name is required", Code: 400, Status: "Bad Request"},
 		},
 		{
-			name: "error with cause",
-			err: errors.InvalidArgument("invalid argument", errors.WithCause(errors.New("caused error"))),
-			info: &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"},
-			wantErr: true,
+			name:     "plain error",
+			err:      errors.New("test error"),
+			wantCode: codes.Internal,
+			wantBody: rpcError{Id: "api.process.internal", Detail: "test error", Code: 500, Status: "Internal Server Error"},
+		},
+		{
+			name:     "status invalid argument",
+			err:      status.Error(codes.InvalidArgument, "name: value is required"),
+			wantCode: codes.InvalidArgument,
+			wantBody: rpcError{Id: "api.process.bad_args", Detail: "name: value is required", Code: 400, Status: "Bad Request"},
+		},
+		{
+			name:     "status not found",
+			err:      status.Error(codes.NotFound, "no row"),
+			wantCode: codes.NotFound,
+			wantBody: rpcError{Id: "api.process.not_found", Detail: "no row", Code: 404, Status: "Not Found"},
+		},
+		{
+			name:     "wrapped status",
+			err:      fmt.Errorf("get file: %w", status.Error(codes.NotFound, "no row")),
+			wantCode: codes.NotFound,
+			wantBody: rpcError{Id: "api.process.not_found", Detail: "get file: rpc error: code = NotFound desc = no row", Code: 404, Status: "Not Found"},
+		},
+		{
+			name:     "codeless pkg error with status cause",
+			err:      errors.New("save failed", errors.WithCause(status.Error(codes.NotFound, "no row"))),
+			wantCode: codes.NotFound,
+			wantBody: rpcError{Id: "api.process.not_found", Detail: "save failed", Code: 404, Status: "Not Found"},
+		},
+		{
+			name:     "explicit code over status",
+			err:      errors.Wrap(status.Error(codes.NotFound, "no row"), errors.WithCode(codes.Internal)),
+			wantCode: codes.Internal,
+			wantBody: rpcError{Id: "api.process.internal", Detail: "rpc error: code = NotFound desc = no row", Code: 500, Status: "Internal Server Error"},
+		},
+		{
+			name:     "status outside table",
+			err:      status.Error(codes.Unavailable, "storage down"),
+			wantCode: codes.Unavailable,
+			wantBody: rpcError{Id: "api.process.internal", Detail: "storage down", Code: 500, Status: "Internal Server Error"},
+		},
+		{
+			name:     "context canceled",
+			err:      context.Canceled,
+			wantCode: codes.Internal,
+			wantBody: rpcError{Id: "api.process.internal", Detail: "context canceled", Code: 500, Status: "Internal Server Error"},
+		},
+		{
+			name:        "gateway JSON status",
+			err:         status.Error(codes.NotFound, gatewayJSON),
+			wantCode:    codes.NotFound,
+			wantMessage: gatewayJSON,
+		},
+		{
+			name:        "wrapped gateway JSON status",
+			err:         fmt.Errorf("get: %w", status.Error(codes.NotFound, gatewayJSON)),
+			wantCode:    codes.NotFound,
+			wantMessage: gatewayJSON,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotErr := logAndReturnGRPCError(context.Background(), tt.err, tt.info)
-			if gotErr != nil && !tt.wantErr {
-				t.Errorf("logAndReturnGRPCError() error = %v, wantErr %v", gotErr, tt.wantErr)
+			handler := func(context.Context, any) (any, error) { return nil, tt.err }
+			info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
+
+			_, gotErr := UnaryServerErrorInterceptor()(context.Background(), nil, info, handler)
+
+			require.Error(t, gotErr)
+			st := status.Convert(gotErr)
+			assert.Equal(t, tt.wantCode, st.Code())
+			if tt.wantMessage != "" {
+				assert.Equal(t, tt.wantMessage, st.Message())
+				return
 			}
+			var got rpcError
+			require.NoError(t, json.Unmarshal([]byte(st.Message()), &got))
+			assert.Equal(t, tt.wantBody, got)
 		})
 	}
 }
