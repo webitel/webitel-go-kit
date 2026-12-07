@@ -188,7 +188,10 @@ func (c *Client) multiDCService(ctx context.Context, service string, index uint6
 		return nil, 0, err
 	}
 
-	var instances []*discovery.ServiceInstance
+	var (
+		instances []*discovery.ServiceInstance
+		lastIndex uint64
+	)
 	for _, dc := range dcs {
 		opts.Datacenter = dc
 
@@ -205,8 +208,15 @@ func (c *Client) multiDCService(ctx context.Context, service string, index uint6
 			in.Metadata["dc"] = dc
 
 			instances = append(instances, in)
+		}
+		if len(inst) > 0 {
 			opts.WaitIndex = m.LastIndex
 		}
+		lastIndex = m.LastIndex
+	}
+
+	if len(instances) == 0 {
+		return nil, lastIndex, nil
 	}
 
 	return instances, opts.WaitIndex, nil

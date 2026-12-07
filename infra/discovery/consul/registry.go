@@ -215,7 +215,7 @@ func (r *Registry) GetService(ctx context.Context, serviceName string) ([]*disco
 	}
 
 	ss, _ := set.services.Load().([]*discovery.ServiceInstance)
-	if ss == nil {
+	if len(ss) == 0 {
 		if s := getRemote(); len(s) > 0 {
 			return s, nil
 		}
@@ -273,8 +273,7 @@ func (r *Registry) GetWatcher(ctx context.Context, serviceName string) (discover
 	set.watcher[watcher] = struct{}{}
 	set.lock.Unlock() //-[RW] lock
 
-	ss, _ := set.services.Load().([]*discovery.ServiceInstance)
-	if len(ss) > 0 {
+	if _, resolved := set.services.Load().([]*discovery.ServiceInstance); resolved {
 		select {
 		case watcher.event <- struct{}{}:
 		default:
@@ -303,14 +302,8 @@ func (r *Registry) ListServices() map[string][]*discovery.ServiceInstance {
 	defer r.lock.RUnlock() //-[R] lock
 
 	for name, set := range r.registry {
-		var (
-			services []*discovery.ServiceInstance
-			ss, _    = set.services.Load().([]*discovery.ServiceInstance)
-		)
-
-		if ss != nil {
-			services = append(services, ss...)
-			allServices[name] = services
+		if ss, ok := set.services.Load().([]*discovery.ServiceInstance); ok {
+			allServices[name] = append(make([]*discovery.ServiceInstance, 0, len(ss)), ss...)
 		}
 	}
 
@@ -361,8 +354,8 @@ func (r *Registry) resolve(ctx context.Context, ss *serviceSet) error {
 // watchServiceChange continuously resolves the service instances of the given service name
 // by calling the given listService function. If the listService function returns an error,
 // it will sleep for one second and try again. If the context is canceled, it will stop
-// watching for service changes. If the service instances are resolved successfully, it
-// will broadcast the service instances to all registered watchers of the service set.
+// watching for service changes. If the index has changed, it will broadcast the service
+// instances, including an empty list, to all registered watchers of the service set.
 // The watchServiceChange method is run in a separate goroutine and will continuously watch
 // for service changes until the context is canceled.
 func (r *Registry) watchServiceChange(ss *serviceSet, lastIndex uint64, listService listServiceFn, services []*discovery.ServiceInstance) {
@@ -380,7 +373,7 @@ func (r *Registry) watchServiceChange(ss *serviceSet, lastIndex uint64, listServ
 				continue
 			}
 
-			if len(tmpService) != 0 && tmpIndex != lastIndex {
+			if tmpIndex != lastIndex {
 				services = tmpService
 				ss.broadcast(services)
 			}

@@ -527,8 +527,24 @@ func BenchmarkGrpcEndpointsBuilder(b *testing.B) {
 func newCatalogAgent(t *testing.T, entries map[string][]*api.ServiceEntry, index uint64) *api.Client {
 	t.Helper()
 
+	indexes := make(map[string]uint64, len(entries))
+	for dc := range entries {
+		indexes[dc] = index
+	}
+
+	return newCatalogAgentIndexes(t, entries, indexes, index)
+}
+
+// newCatalogAgentIndexes serves X-Consul-Index per datacenter; fallback is used
+// for requests without a datacenter or with an unknown one.
+func newCatalogAgentIndexes(t *testing.T, entries map[string][]*api.ServiceEntry, indexes map[string]uint64, fallback uint64) *api.Client {
+	t.Helper()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body any
+		var (
+			body  any
+			index = fallback
+		)
 
 		switch {
 		case r.URL.Path == "/v1/catalog/datacenters":
@@ -539,7 +555,11 @@ func newCatalogAgent(t *testing.T, entries map[string][]*api.ServiceEntry, index
 			slices.Sort(dcs)
 			body = dcs
 		case strings.HasPrefix(r.URL.Path, "/v1/health/service/"):
-			list := entries[r.URL.Query().Get("dc")]
+			dc := r.URL.Query().Get("dc")
+			if i, ok := indexes[dc]; ok {
+				index = i
+			}
+			list := entries[dc]
 			if list == nil {
 				list = []*api.ServiceEntry{}
 			}
@@ -612,4 +632,48 @@ func TestClientMultiDCService(t *testing.T) {
 			assert.Equal(t, tt.want, meta)
 		})
 	}
+}
+
+func TestClientMultiDCServiceIndex(t *testing.T) {
+	entry := &api.ServiceEntry{Service: &api.AgentService{ID: "a", Service: "svc"}}
+
+	tests := []struct {
+		name    string
+		entries map[string][]*api.ServiceEntry
+		want    uint64
+	}{
+		{
+			name:    "instances only in first dc",
+			entries: map[string][]*api.ServiceEntry{"dc1": {entry}, "dc2": nil},
+			want:    50,
+		},
+		{
+			name:    "no instances",
+			entries: map[string][]*api.ServiceEntry{"dc1": nil, "dc2": nil},
+			want:    10,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestClient()
+			c.dc = MultiDataCenter
+			c.client = newCatalogAgentIndexes(t, tt.entries, map[string]uint64{"dc1": 50, "dc2": 10}, 0)
+
+			_, idx, err := c.GetService(context.Background(), "svc", 7, true)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, idx)
+		})
+	}
+}
+
+func TestClientMultiDCServiceIndexWithoutInstances(t *testing.T) {
+	c := newTestClient()
+	c.dc = MultiDataCenter
+	c.client = newCatalogAgent(t, map[string][]*api.ServiceEntry{"dc1": nil, "dc2": nil}, 42)
+
+	got, idx, err := c.GetService(context.Background(), "svc", 7, true)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Equal(t, uint64(42), idx)
 }

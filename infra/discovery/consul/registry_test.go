@@ -2,9 +2,14 @@ package consul
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hashicorp/consul/api"
@@ -338,6 +343,26 @@ func TestRegistry_ListServices_WithServices(t *testing.T) {
 	assert.Len(t, result["service2"], 2)
 }
 
+func TestRegistry_ListServices_EmptyResolved(t *testing.T) {
+	registry := createTestRegistry(t)
+
+	for name, list := range map[string][]*discovery.ServiceInstance{
+		"empty":     {},
+		"typed-nil": nil,
+	} {
+		set := &serviceSet{serviceName: name, services: new(atomic.Value)}
+		set.services.Store(list)
+		registry.registry[name] = set
+	}
+
+	result := registry.ListServices()
+	require.Len(t, result, 2)
+	for name, got := range result {
+		assert.NotNil(t, got, name)
+		assert.Empty(t, got, name)
+	}
+}
+
 func TestRegistry_ListServices_IgnoresNilServices(t *testing.T) {
 	registry := createTestRegistry(t)
 
@@ -431,4 +456,143 @@ func TestRegistry_ConcurrentListServices(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+func TestRegistry_watchServiceChange(t *testing.T) {
+	a := createTestServiceInstance("a", "test-service", "localhost", 8080)
+	b := createTestServiceInstance("b", "test-service", "localhost", 8081)
+
+	tests := []struct {
+		name      string
+		list      []*discovery.ServiceInstance
+		index     uint64
+		err       error
+		wantEvent int
+		want      []*discovery.ServiceInstance
+	}{
+		{
+			name:      "empty list",
+			list:      []*discovery.ServiceInstance{},
+			index:     2,
+			wantEvent: 1,
+		},
+		{
+			name:      "new instances",
+			list:      []*discovery.ServiceInstance{b},
+			index:     2,
+			wantEvent: 1,
+			want:      []*discovery.ServiceInstance{b},
+		},
+		{
+			name:  "same index",
+			list:  []*discovery.ServiceInstance{},
+			index: 1,
+			want:  []*discovery.ServiceInstance{a},
+		},
+		{
+			name: "error",
+			err:  errors.New("consul down"),
+			want: []*discovery.ServiceInstance{a},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := createTestRegistry(t)
+				initial := []*discovery.ServiceInstance{a}
+
+				set := &serviceSet{
+					registry:    r,
+					serviceName: "test-service",
+					services:    new(atomic.Value),
+					watcher:     make(map[*watcher]struct{}),
+				}
+				set.ctx, set.cancel = context.WithCancel(context.Background())
+				set.services.Store(initial)
+
+				w := &watcher{event: make(chan struct{}, 1)}
+				set.watcher[w] = struct{}{}
+
+				fn := func(context.Context, string, uint64, bool) ([]*discovery.ServiceInstance, uint64, error) {
+					return tt.list, tt.index, tt.err
+				}
+				go r.watchServiceChange(set, 1, fn, initial)
+
+				time.Sleep(time.Second)
+				synctest.Wait()
+
+				assert.Len(t, w.event, tt.wantEvent)
+				got, _ := set.services.Load().([]*discovery.ServiceInstance)
+				if tt.want == nil {
+					assert.Empty(t, got)
+				} else {
+					assert.Equal(t, tt.want, got)
+				}
+
+				set.cancel()
+			})
+		})
+	}
+}
+
+func TestRegistry_GetWatcher_EmptyList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := createTestRegistry(t)
+
+		set := &serviceSet{
+			registry:    registry,
+			serviceName: "test-service",
+			services:    new(atomic.Value),
+			watcher:     make(map[*watcher]struct{}),
+		}
+		set.services.Store([]*discovery.ServiceInstance{})
+		set.ctx, set.cancel = context.WithCancel(context.Background())
+		defer set.cancel()
+
+		registry.lock.Lock()
+		registry.registry["test-service"] = set
+		registry.lock.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+
+		w, err := registry.GetWatcher(ctx, "test-service")
+		require.NoError(t, err)
+
+		got, err := w.Next()
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+}
+
+func TestRegistry_GetService_EmptyCache(t *testing.T) {
+	registry := createTestRegistry(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/health/service/") {
+			hits.Add(1)
+		}
+		w.Header().Set("X-Consul-Index", "5")
+		_, _ = w.Write([]byte("[]"))
+	}))
+	t.Cleanup(srv.Close)
+
+	agent, err := api.NewClient(&api.Config{Address: srv.URL})
+	require.NoError(t, err)
+	registry.client.client = agent
+
+	set := &serviceSet{
+		serviceName: "test-service",
+		services:    new(atomic.Value),
+	}
+	set.services.Store([]*discovery.ServiceInstance{})
+
+	registry.lock.Lock()
+	registry.registry["test-service"] = set
+	registry.lock.Unlock()
+
+	_, err = registry.GetService(context.Background(), "test-service")
+	assert.EqualError(t, err, "service test-service not resolved in registry")
+	assert.Equal(t, int32(1), hits.Load())
 }
