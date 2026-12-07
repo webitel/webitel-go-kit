@@ -118,6 +118,78 @@ func TestSend(t *testing.T) {
 	}
 }
 
+func TestSendReturnsOperationID(t *testing.T) {
+	tests := []struct {
+		name    string
+		send    func(c *Client, msg *Message) (string, error)
+		pubErr  error
+		wantID  bool
+		wantErr error
+	}{
+		{
+			name: "client",
+			send: func(c *Client, msg *Message) (string, error) {
+				return c.Send(context.Background(), 1, "cases", msg)
+			},
+			wantID: true,
+		},
+		{
+			name: "object client",
+			send: func(c *Client, msg *Message) (string, error) {
+				oc, err := c.ForObject("cases")
+				if err != nil {
+					return "", err
+				}
+				return oc.Send(context.Background(), 1, msg)
+			},
+			wantID: true,
+		},
+		{
+			name: "publisher error",
+			send: func(c *Client, msg *Message) (string, error) {
+				return c.Send(context.Background(), 1, "cases", msg)
+			},
+			pubErr:  assert.AnError,
+			wantID:  true,
+			wantErr: assert.AnError,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pub := &recordingPublisher{err: tt.pubErr}
+			c, err := New(pub)
+			require.NoError(t, err)
+			msg := newTestMessage()
+
+			id, err := tt.send(c, msg)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, 1, pub.calls)
+			assert.NotEmpty(t, id)
+			assert.Equal(t, msg.OperationID, id)
+			assert.JSONEq(t, fmt.Sprintf(`{"records":[{"id":"7","newState":{"name":"x"}}],"requiredFields":{"userId":10,"userIp":"10.0.0.1","date":1733400000,"action":"update","operationId":%q}}`, id), string(pub.body))
+		})
+	}
+}
+
+func TestSendValidationErrorReturnsEmptyID(t *testing.T) {
+	pub := &recordingPublisher{}
+	c, err := New(pub)
+	require.NoError(t, err)
+	msg := newTestMessage()
+	msg.UserIP = ""
+
+	id, err := c.Send(context.Background(), 1, "cases", msg)
+
+	require.Error(t, err)
+	assert.Empty(t, id)
+	assert.Zero(t, pub.calls)
+}
+
 func TestSendPublisherError(t *testing.T) {
 	pub := &recordingPublisher{err: assert.AnError}
 	c, err := New(pub)

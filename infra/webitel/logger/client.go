@@ -105,12 +105,13 @@ func (c *Client) Send(ctx context.Context, domainID int64, objClass string, mess
 	message.OperationID = uuid.NewString()
 	body, err := json.Marshal(message)
 	if err != nil {
-		return operationID, err
+		return "", err
 	}
+	// The publisher error is returned with the ID: the message may have reached the broker.
 	if err = c.publisher.Publish(ctx, Exchange, formatKey(domainID, objClass), body, nil); err != nil {
-		return operationID, err
+		return message.OperationID, err
 	}
-	return operationID, nil
+	return message.OperationID, nil
 }
 
 // Send publishes message for the object class of c; see Client.Send.
