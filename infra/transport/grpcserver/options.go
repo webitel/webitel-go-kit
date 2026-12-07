@@ -1,0 +1,89 @@
+package grpcserver
+
+import (
+	"context"
+
+	"google.golang.org/grpc"
+
+	"github.com/webitel/webitel-go-kit/infra/health"
+	"github.com/webitel/webitel-go-kit/pkg/logging"
+)
+
+type Option func(*options)
+
+// AuthFunc returns the context the handler receives.
+type AuthFunc func(ctx context.Context) (context.Context, error)
+
+type options struct {
+	auth           authOption
+	logger         *logging.Logger
+	health         *health.Registry
+	publicEndpoint bool
+	unary          []grpc.UnaryServerInterceptor
+	stream         []grpc.StreamServerInterceptor
+	serverOptions  []grpc.ServerOption
+}
+
+type authOption struct {
+	set bool
+	fn  AuthFunc
+	off bool
+}
+
+// WithAuth authenticates every call with fn. [New] requires either WithAuth
+// or [WithoutAuth]; the last one passed wins.
+func WithAuth(fn AuthFunc) Option {
+	return func(o *options) {
+		o.auth = authOption{set: true, fn: fn}
+	}
+}
+
+func WithoutAuth() Option {
+	return func(o *options) {
+		o.auth = authOption{set: true, off: true}
+	}
+}
+
+// WithLogger sets the logger of the server. The default is
+// logging.New(logging.WithComponent(Component)).
+func WithLogger(l *logging.Logger) Option {
+	return func(o *options) {
+		o.logger = l
+	}
+}
+
+// WithHealth registers a critical listener check in r on Start.
+func WithHealth(r *health.Registry) Option {
+	return func(o *options) {
+		o.health = r
+	}
+}
+
+// WithPublicEndpoint ignores the incoming trace context and baggage.
+func WithPublicEndpoint() Option {
+	return func(o *options) {
+		o.publicEndpoint = true
+	}
+}
+
+// WithUnaryInterceptors adds interceptors that run after the built-in ones.
+func WithUnaryInterceptors(i ...grpc.UnaryServerInterceptor) Option {
+	return func(o *options) {
+		o.unary = append(o.unary, i...)
+	}
+}
+
+// WithStreamInterceptors adds interceptors that run after the built-in ones.
+func WithStreamInterceptors(i ...grpc.StreamServerInterceptor) Option {
+	return func(o *options) {
+		o.stream = append(o.stream, i...)
+	}
+}
+
+// WithServerOptions appends gRPC server options. They are applied after the
+// defaults and can override them.
+func WithServerOptions(opts ...grpc.ServerOption) Option {
+	return func(o *options) {
+		o.serverOptions = append(o.serverOptions, opts...)
+	}
+}
