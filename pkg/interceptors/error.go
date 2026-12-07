@@ -32,8 +32,6 @@ func UnaryServerErrorInterceptor() grpc.UnaryServerInterceptor {
 }
 
 func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServerInfo) error {
-	slog.WarnContext(ctx, fmt.Sprintf("method %s, error: %v", info.FullMethod, errors.Details(err)))
-
 	span := trace.SpanFromContext(ctx)
 	span.RecordError(err)
 
@@ -42,9 +40,9 @@ func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServe
 		detail   = err.Error()
 		httpCode int
 		id       string
-	)
 
-	slog.ErrorContext(ctx, err.Error())
+		passthrough error
+	)
 
 	if _, ok := errors.Lookup(err, errors.ErrKeyCode); ok {
 		grpcCode = errors.Code(err)
@@ -54,13 +52,19 @@ func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServe
 			inner := gs.GRPCStatus()
 			var body rpcError
 			if json.Unmarshal([]byte(inner.Message()), &body) == nil && body.Id != "" {
-				return inner.Err()
+				passthrough = inner.Err()
 			}
 		}
 		grpcCode = st.Code()
 		detail = st.Message()
 	} else {
 		grpcCode = codes.Internal
+	}
+
+	logHandlerError(ctx, grpcCode, info.FullMethod, err)
+
+	if passthrough != nil {
+		return passthrough
 	}
 
 	switch grpcCode {
@@ -90,4 +94,15 @@ func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServe
 
 	marshaledErr, _ := json.Marshal(grpcErr)
 	return status.Error(grpcCode, string(marshaledErr))
+}
+
+func logHandlerError(ctx context.Context, code codes.Code, method string, err error) {
+	msg := fmt.Sprintf("method %s, error: %v", method, errors.Details(err))
+
+	switch code {
+	case codes.Unknown, codes.Internal, codes.Unavailable, codes.DataLoss, codes.Unimplemented, codes.DeadlineExceeded:
+		slog.ErrorContext(ctx, msg)
+	default:
+		slog.WarnContext(ctx, msg)
+	}
 }

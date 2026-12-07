@@ -1,9 +1,12 @@
 package interceptors
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -108,6 +111,46 @@ func TestUnaryServerErrorInterceptor(t *testing.T) {
 			var got rpcError
 			require.NoError(t, json.Unmarshal([]byte(st.Message()), &got))
 			assert.Equal(t, tt.wantBody, got)
+		})
+	}
+}
+
+func TestUnaryServerErrorInterceptorLogsOnce(t *testing.T) {
+	tests := []struct {
+		name      string
+		err       error
+		wantLevel string
+	}{
+		{name: "client code", err: errors.InvalidArgument("name is required"), wantLevel: "WARN"},
+		{name: "status client code", err: status.Error(codes.NotFound, "no row"), wantLevel: "WARN"},
+		{name: "no code", err: errors.New("boom"), wantLevel: "ERROR"},
+		{name: "status server code", err: status.Error(codes.Unavailable, "storage down"), wantLevel: "ERROR"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := slog.Default()
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+			interceptor := UnaryServerErrorInterceptor()
+			info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
+			_, err := interceptor(context.Background(), nil, info, func(context.Context, any) (any, error) {
+				return nil, tt.err
+			})
+			require.Error(t, err)
+
+			var records []map[string]any
+			for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+				var record map[string]any
+				require.NoError(t, json.Unmarshal([]byte(line), &record))
+				records = append(records, record)
+			}
+
+			require.Len(t, records, 1)
+			assert.Equal(t, tt.wantLevel, records[0]["level"])
+			assert.Contains(t, records[0]["msg"], "/test.Service/Method")
 		})
 	}
 }
