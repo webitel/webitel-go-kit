@@ -150,15 +150,17 @@ func TestSafeMap_LoadOrStore_Concurrent(t *testing.T) {
 
 	const (
 		goroutines = 64
-		key        = "gemini\x00consumer"
+		key        = "k"
 	)
 
 	m := New[string, int](nil)
 	var stored atomic.Int32
 	var wg sync.WaitGroup
+	start := make(chan struct{})
 
 	for i := range goroutines {
 		wg.Go(func() {
+			<-start
 			actual, loaded := m.LoadOrStore(key, i)
 			if loaded {
 				return
@@ -169,6 +171,7 @@ func TestSafeMap_LoadOrStore_Concurrent(t *testing.T) {
 			}
 		})
 	}
+	close(start)
 	wg.Wait()
 
 	if got := stored.Load(); got != 1 {
