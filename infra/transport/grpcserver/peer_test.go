@@ -70,6 +70,20 @@ func TestClientIP(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name:   "trusted peer with repeated X-Forwarded-For",
+			peer:   peerAt("10.0.0.2"),
+			md:     metadata.MD{"x-forwarded-for": {"1.2.3.4", "198.51.100.7, 10.0.0.3"}},
+			want:   netip.MustParseAddr("198.51.100.7"),
+			wantOK: true,
+		},
+		{
+			name:   "trusted peer with repeated X-Real-IP",
+			peer:   peerAt("10.0.0.2"),
+			md:     metadata.MD{"x-real-ip": {"1.2.3.4", "198.51.100.8"}},
+			want:   netip.MustParseAddr("198.51.100.8"),
+			wantOK: true,
+		},
+		{
 			name:   "trusted peer without headers",
 			peer:   peerAt("10.0.0.2"),
 			want:   netip.MustParseAddr("10.0.0.2"),
@@ -92,24 +106,29 @@ func TestClientIP(t *testing.T) {
 
 			var got netip.Addr
 			var ok bool
+			var md metadata.MD
 			_, err := unaryRealIP(trusted)(ctx, nil, &grpc.UnaryServerInfo{FullMethod: "/pkg.S/M"},
 				func(ctx context.Context, _ any) (any, error) {
 					got, ok = ClientIP(ctx)
+					md, _ = metadata.FromIncomingContext(ctx)
 					return nil, nil
 				})
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantOK, ok)
 			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.md, md, "the handler gets the metadata of the call")
 
-			got, ok = netip.Addr{}, false
+			got, ok, md = netip.Addr{}, false, nil
 			err = streamRealIP(trusted)(nil, &contextStream{ctx: ctx}, &grpc.StreamServerInfo{FullMethod: "/pkg.S/M"},
 				func(_ any, ss grpc.ServerStream) error {
 					got, ok = ClientIP(ss.Context())
+					md, _ = metadata.FromIncomingContext(ss.Context())
 					return nil
 				})
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantOK, ok, "stream")
 			assert.Equal(t, tt.want, got, "stream")
+			assert.Equal(t, tt.md, md, "the stream handler gets the metadata of the call")
 		})
 	}
 }
