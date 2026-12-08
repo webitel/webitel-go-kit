@@ -18,6 +18,7 @@ type AuthFunc func(ctx context.Context) (context.Context, error)
 
 type options struct {
 	auth           authOption
+	publicMethods  []string
 	logger         *logging.Logger
 	health         *health.Registry
 	publicEndpoint bool
@@ -34,8 +35,9 @@ type authOption struct {
 	off bool     // WithoutAuth was passed last
 }
 
-// WithAuth authenticates every call with fn. [New] requires either WithAuth
-// or [WithoutAuth]; the last one passed wins.
+// WithAuth authenticates every call with fn, except the methods passed to
+// [WithPublicMethods] and the health and reflection services. [New] requires
+// either WithAuth or [WithoutAuth]; the last one passed wins.
 func WithAuth(fn AuthFunc) Option {
 	return func(o *options) {
 		o.auth = authOption{set: true, fn: fn}
@@ -47,6 +49,14 @@ func WithAuth(fn AuthFunc) Option {
 func WithoutAuth() Option {
 	return func(o *options) {
 		o.auth = authOption{set: true, off: true}
+	}
+}
+
+// WithPublicMethods lets anyone call the methods m without auth. Each method
+// is a full name, "/pkg.Service/Method"; [New] rejects any other form.
+func WithPublicMethods(m ...string) Option {
+	return func(o *options) {
+		o.publicMethods = append(o.publicMethods, m...)
 	}
 }
 

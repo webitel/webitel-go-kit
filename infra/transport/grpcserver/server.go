@@ -82,6 +82,9 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	if !o.auth.off && o.auth.fn == nil {
 		return nil, errors.New("grpcserver: WithAuth with nil AuthFunc")
 	}
+	if err := checkMethods("WithPublicMethods", o.publicMethods); err != nil {
+		return nil, err
+	}
 
 	s := &Server{
 		cfg:      cfg.withDefaults(),
@@ -153,8 +156,17 @@ func (s *Server) serverOptions() []grpc.ServerOption {
 // interceptors returns the unary and stream chains, outermost first. The
 // interceptors of the service run last, in the order passed.
 func (s *Server) interceptors() ([]grpc.UnaryServerInterceptor, []grpc.StreamServerInterceptor) {
-	unary := []grpc.UnaryServerInterceptor{s.unaryLogging, unaryErrors, unaryRecovery}
-	stream := []grpc.StreamServerInterceptor{s.streamLogging, streamErrors, streamRecovery}
+	unary := []grpc.UnaryServerInterceptor{
+		unaryRealIP(s.cfg.TrustedProxies), s.unaryLogging, unaryErrors, unaryRecovery,
+	}
+	stream := []grpc.StreamServerInterceptor{
+		streamRealIP(s.cfg.TrustedProxies), s.streamLogging, streamErrors, streamRecovery,
+	}
+	if !s.opts.auth.off {
+		unaryAuth, streamAuth := s.authInterceptors()
+		unary = append(unary, unaryAuth)
+		stream = append(stream, streamAuth)
+	}
 	unary = append(unary, s.opts.unary...)
 	stream = append(stream, s.opts.stream...)
 	return unary, stream
