@@ -17,6 +17,8 @@ type AuthFunc func(ctx context.Context) (context.Context, error)
 type options struct {
 	auth           authOption
 	publicMethods  []string
+	serviceMethods []string
+	authz          *AuthzPolicy
 	logger         *logging.Logger
 	health         *health.Registry
 	publicEndpoint bool
@@ -51,8 +53,21 @@ func WithPublicMethods(m ...string) Option {
 	}
 }
 
-// WithLogger sets the logger of the server. The default is
-// logging.New(logging.WithComponent(Component)).
+// WithServiceMethods lets m skip auth, so the [WithAuthzPolicy] policy is
+// their only check.
+func WithServiceMethods(m ...string) Option {
+	return func(o *options) {
+		o.serviceMethods = append(o.serviceMethods, m...)
+	}
+}
+
+// WithAuthzPolicy checks every call but health and reflection, before auth.
+func WithAuthzPolicy(p AuthzPolicy) Option {
+	return func(o *options) {
+		o.authz = &p
+	}
+}
+
 func WithLogger(l *logging.Logger) Option {
 	return func(o *options) {
 		o.logger = l

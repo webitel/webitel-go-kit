@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/authz"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/credentials/tls/certprovider"
@@ -49,6 +50,9 @@ type Server struct {
 	opts options
 	log  *logging.Logger
 	srv  *grpc.Server
+
+	// policy checks calls against the policy of WithAuthzPolicy; nil without it.
+	policy *authz.StaticInterceptor
 
 	// provider holds the TLS key material while the server runs.
 	provider atomic.Pointer[certprovider.Provider]
@@ -89,9 +93,37 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 		return nil, err
 	}
 
+	if len(o.serviceMethods) > 0 && o.authz == nil {
+		return nil, errors.New("grpcserver: WithServiceMethods requires WithAuthzPolicy")
+	}
+
+	if err := checkMethods("WithServiceMethods", o.serviceMethods); err != nil {
+		return nil, err
+	}
+
+	for _, m := range o.serviceMethods {
+		if slices.Contains(o.publicMethods, m) {
+			return nil, fmt.Errorf("grpcserver: method %q is passed to both WithPublicMethods and WithServiceMethods", m)
+		}
+	}
+
+	if len(o.serviceMethods) > 0 && (!cfg.TLS.Enabled || cfg.TLS.ClientAuth == ClientCertNone) {
+		return nil, errors.New("grpcserver: WithServiceMethods requires TLS with client certificates")
+	}
+
+	var policy *authz.StaticInterceptor
+
+	if o.authz != nil {
+		var err error
+		if policy, err = newAuthz(*o.authz, cfg.TLS, o.serviceMethods); err != nil {
+			return nil, err
+		}
+	}
+
 	s := &Server{
 		cfg:      cfg.withDefaults(),
 		opts:     o,
+		policy:   policy,
 		done:     make(chan struct{}),
 		stopDone: make(chan struct{}),
 	}
@@ -166,6 +198,12 @@ func (s *Server) interceptors() ([]grpc.UnaryServerInterceptor, []grpc.StreamSer
 	stream := []grpc.StreamServerInterceptor{
 		streamRealIP(s.cfg.TrustedProxies), s.streamLogging, streamErrors, streamRecovery,
 	}
+	if s.policy != nil {
+		unaryAuthz, streamAuthz := s.authzInterceptors()
+		unary = append(unary, unaryAuthz)
+		stream = append(stream, streamAuthz)
+	}
+
 	if !s.opts.auth.off {
 		authUnary, authStream := s.authInterceptors()
 		unary = append(unary, authUnary)
