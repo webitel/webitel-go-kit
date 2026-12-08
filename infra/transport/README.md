@@ -244,6 +244,25 @@ whatever the `RetryAfter`, so with a long one it most likely gets the same refus
   Use them rather than `grpc.UnaryInterceptor` in `WithServerOptions`, which runs
   outside logging, errors and recovery.
 
+### grpc-go internal logs
+
+The server leaves the process-wide grpc-go logger alone; by default grpc-go
+prints only errors to stderr. To route its logs (connections, resolver,
+transport, TLS reload) to `pkg/logging`, call `grpcadapter.Use` in `main` before
+any other gRPC call. Use `pkg/logging` with the key-pair redaction (next
+release): older versions log the certificate and key contents when a reload
+finds them mismatched.
+
+```go
+import grpcadapter "github.com/webitel/webitel-go-kit/pkg/logging/adapters/grpc"
+
+func main() {
+	// Warn drops the connection state changes grpc-go logs at Info.
+	grpcadapter.Use(logging.New(logging.WithLevel(logging.LevelWarn)))
+	// …
+}
+```
+
 ### Traces of long streams
 
 The gRPC OpenTelemetry plugin adds an "Inbound message" or "Outbound message"

@@ -31,7 +31,6 @@ import (
 	"github.com/webitel/webitel-go-kit/pkg/logging"
 
 	"github.com/webitel/webitel-go-kit/infra/transport/grpcserver/internal/listener"
-	_ "github.com/webitel/webitel-go-kit/infra/transport/internal/grpclogging"
 	"github.com/webitel/webitel-go-kit/infra/transport/internal/tlsconfig"
 )
 
