@@ -5,6 +5,7 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -39,6 +40,24 @@ func TestNew_Validation(t *testing.T) {
 			cfg:     Config{Addr: ":0", Advertise: ":9000"},
 			opts:    []Option{WithoutAuth()},
 			wantErr: "Advertise",
+		},
+		{
+			name:    "negative MaxRecvMsgSize",
+			cfg:     Config{Addr: ":0", MaxRecvMsgSize: -1},
+			opts:    []Option{WithoutAuth()},
+			wantErr: "grpcserver: Config.MaxRecvMsgSize must not be negative",
+		},
+		{
+			name:    "negative MaxSendMsgSize",
+			cfg:     Config{Addr: ":0", MaxSendMsgSize: -1},
+			opts:    []Option{WithoutAuth()},
+			wantErr: "grpcserver: Config.MaxSendMsgSize must not be negative",
+		},
+		{
+			name:    "negative ShutdownTimeout",
+			cfg:     Config{Addr: ":0", ShutdownTimeout: -time.Second},
+			opts:    []Option{WithoutAuth()},
+			wantErr: "grpcserver: Config.ShutdownTimeout must not be negative",
 		},
 		{
 			name:    "unknown ClientAuth",

@@ -97,6 +97,15 @@ func (c Config) validate() error {
 			return fmt.Errorf("grpcserver: Config.Advertise: %w", err)
 		}
 	}
+	if c.MaxRecvMsgSize < 0 {
+		return errors.New("grpcserver: Config.MaxRecvMsgSize must not be negative")
+	}
+	if c.MaxSendMsgSize < 0 {
+		return errors.New("grpcserver: Config.MaxSendMsgSize must not be negative")
+	}
+	if c.ShutdownTimeout < 0 {
+		return errors.New("grpcserver: Config.ShutdownTimeout must not be negative")
+	}
 	if c.TLS.ClientAuth > ClientCertRequire {
 		return fmt.Errorf("grpcserver: unknown Config.TLS.ClientAuth %d", c.TLS.ClientAuth)
 	}
