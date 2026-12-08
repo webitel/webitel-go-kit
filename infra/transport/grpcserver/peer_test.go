@@ -29,7 +29,7 @@ type contextStream struct {
 func (s *contextStream) Context() context.Context { return s.ctx }
 
 func TestClientIP(t *testing.T) {
-	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::/8")}
 	peerAt := func(ip string) *peer.Peer {
 		return &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP(ip), Port: 41000}}
 	}
@@ -87,6 +87,27 @@ func TestClientIP(t *testing.T) {
 			name:   "trusted peer without headers",
 			peer:   peerAt("10.0.0.2"),
 			want:   netip.MustParseAddr("10.0.0.2"),
+			wantOK: true,
+		},
+		{
+			name:   "untrusted IPv6 peer with X-Forwarded-For",
+			peer:   peerAt("2001:db8::9"),
+			md:     metadata.Pairs("x-forwarded-for", "2001:db8::1"),
+			want:   netip.MustParseAddr("2001:db8::9"),
+			wantOK: true,
+		},
+		{
+			name:   "trusted IPv6 peer with X-Forwarded-For",
+			peer:   peerAt("fd00::2"),
+			md:     metadata.Pairs("x-forwarded-for", "2001:db8::7, fd00::3"),
+			want:   netip.MustParseAddr("2001:db8::7"),
+			wantOK: true,
+		},
+		{
+			name:   "trusted peer with IPv6 X-Forwarded-For",
+			peer:   peerAt("10.0.0.2"),
+			md:     metadata.Pairs("x-forwarded-for", "2001:db8::7"),
+			want:   netip.MustParseAddr("2001:db8::7"),
 			wantOK: true,
 		},
 		{
