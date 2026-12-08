@@ -31,8 +31,9 @@ type TLS struct {
 	CA      string // path to PEM bundle that verifies the server certificate
 	Cert    string // path to PEM client certificate, for mutual TLS
 	Key     string // path to PEM client private key
-	// ServerName is the host name the server certificate is verified for;
-	// empty means the target address.
+	// ServerName is the host name the server certificate is verified for.
+	// Empty means the host of the target: the service name for
+	// "discovery:///name", the host for "dns:///host:port".
 	ServerName string
 }
 

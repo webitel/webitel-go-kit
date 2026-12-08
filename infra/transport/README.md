@@ -285,9 +285,10 @@ timeout (unary calls only), forwarded headers, static headers, your interceptors
 
 ```go
 func newStorage(d discovery.Discovery, log *logging.Logger) (storagepb.StorageClient, io.Closer, error) {
-	conn, err := grpcclient.Dial("discovery:///storage", grpcclient.Config{
-		TLS: grpcclient.TLS{Enabled: true, CA: "/certs/ca.pem", Cert: "/certs/tls.crt", Key: "/certs/tls.key"},
-	},
+	conn, err := grpcclient.Dial("discovery:///storage",
+		grpcclient.Config{
+			TLS: grpcclient.TLS{Enabled: true, CA: "/certs/ca.pem", Cert: "/certs/tls.crt", Key: "/certs/tls.key"},
+		},
 		grpcclient.WithDiscovery(d),
 		grpcclient.WithLogger(log),
 		grpcclient.WithUserAgent("contacts/26.02.0"),
@@ -307,7 +308,7 @@ Calls are balanced round-robin over the ready instances.
 | Field | Default | Meaning |
 |---|---|---|
 | `TLS.Enabled` | `false` | TLS on; `CA` is then required, `Cert` and `Key` (both) turn on mutual TLS |
-| `TLS.ServerName` | target address | host name the server certificate is verified for |
+| `TLS.ServerName` | host of the target | host name the server certificate is verified for, with `TLS.Enabled` only; the host of `discovery:///storage` is `storage`, of `dns:///host:8080` it is `host` |
 | `Timeout` | 10s | deadline of a unary call that has none; streams get none |
 | `MaxRecvMsgSize` | 4 MiB | bytes |
 
@@ -372,7 +373,8 @@ ctx = discovery.ContextWithSelector(ctx, discovery.Metadata("shard", "3"))
 ```
 
 - `ContextWithSelector` narrows a selector already in the ctx, the one from
-  `WithSelector` included; it does not replace it.
+  `WithSelector` included; it does not replace it. A `Prefer` added after
+  `ContextWithInstance` therefore cannot fall back to another instance.
 - A sticky call to an instance that is no longer in discovery fails with
   `UNAVAILABLE` and is not retried.
 - The ctx selector applies to every call made with that ctx on any
@@ -400,6 +402,10 @@ conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
 	grpcclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
 )
 ```
+
+The connection above is plaintext. Headers from `WithForwardedHeaders` and
+`WithHeaders` are sent to that target too, so configure on such a connection
+only the headers the target may receive.
 
 A refused address fails the call at once with `UNAVAILABLE`: it is not retried,
 and a wait-for-ready call does not wait. Detect it with
