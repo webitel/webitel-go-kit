@@ -94,6 +94,7 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 
 	dialOpts = append(dialOpts,
 		grpc.WithDefaultServiceConfig(serviceConfig(o.retry)),
+		grpc.WithDisableServiceConfig(),
 		// A zero MinConnectTimeout would mean a zero connection timeout.
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: bo, MinConnectTimeout: 20 * time.Second}),
 		grpc.WithKeepaliveParams(kp),

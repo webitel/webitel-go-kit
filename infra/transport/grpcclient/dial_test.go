@@ -18,6 +18,8 @@ import (
 	"google.golang.org/grpc/codes"
 	testgrpc "google.golang.org/grpc/interop/grpc_testing"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/resolver"
+	"google.golang.org/grpc/resolver/manual"
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
@@ -175,6 +177,30 @@ func TestDial_Retry(t *testing.T) {
 			assert.Equal(t, tt.wantAttempts, svc.attempts.Load())
 		})
 	}
+}
+
+func TestDial_ResolverServiceConfig(t *testing.T) {
+	svc := &testService{emptyCall: func(context.Context, int32) error {
+		return status.Error(codes.Unavailable, "down")
+	}}
+	addr := startServer(t, svc)
+	r := manual.NewBuilderWithScheme("sc")
+	r.BuildCallback = func(_ resolver.Target, cc resolver.ClientConn, _ resolver.BuildOptions) {
+		r.InitialState(resolver.State{
+			Endpoints: []resolver.Endpoint{{Addresses: []resolver.Address{{Addr: addr}}}},
+			ServiceConfig: cc.ParseServiceConfig(`{
+				"loadBalancingConfig": [{"pick_first": {}}],
+				"methodConfig": [{"name": [{}], "retryPolicy": {
+					"maxAttempts": 5, "initialBackoff": "0.01s", "maxBackoff": "0.01s",
+					"backoffMultiplier": 1, "retryableStatusCodes": ["UNAVAILABLE"]
+				}}]
+			}`),
+		})
+	}
+	c := dial(t, r.Scheme()+":///svc", Config{}, WithDialOptions(grpc.WithResolvers(r)))
+
+	assert.Equal(t, codes.Unavailable, status.Code(call(t.Context(), c)))
+	assert.EqualValues(t, defaultMaxAttempts, svc.attempts.Load())
 }
 
 func TestDial_Validation(t *testing.T) {

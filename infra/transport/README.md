@@ -332,7 +332,8 @@ case err != nil:
 
 The default policy is 3 attempts, 100ms initial and 1s maximum backoff,
 multiplier 2, on `UNAVAILABLE` only. Replace it with `WithRetry`;
-`MaxAttempts: 1` turns retries off. grpc-go caps attempts at 5.
+`MaxAttempts: 1` turns retries off. grpc-go caps attempts at 5. A service config
+from the resolver, such as a DNS TXT record, is ignored.
 
 ```go
 grpcclient.WithRetry(grpcclient.RetryPolicy{
