@@ -2,6 +2,12 @@
 //
 // [Policy.Control] plugs into [net.Dialer] and rejects loopback, link-local,
 // reserved and, unless allowed, private destinations after name resolution.
+// A gRPC client takes it through grpcclient.WithEgressPolicy. An HTTP client
+// sets it in the dialer of its transport and turns the proxy off, since with a
+// proxy the dialer checks the proxy address instead of the target:
+//
+//	d := &net.Dialer{ControlContext: p.Control}
+//	t := &http.Transport{DialContext: d.DialContext, Proxy: nil}
 package egress
 
 import (

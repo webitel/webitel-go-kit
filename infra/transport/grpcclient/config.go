@@ -18,7 +18,8 @@ const (
 // Config is the deployment side of a gRPC client. Zero fields take defaults.
 type Config struct {
 	TLS TLS
-	// Timeout is the deadline of a call that has none; zero means 10s.
+	// Timeout is the deadline of a unary call that has none; zero means 10s.
+	// Streams get no deadline.
 	Timeout time.Duration
 	// MaxRecvMsgSize is in bytes; zero means 4 MiB.
 	MaxRecvMsgSize int

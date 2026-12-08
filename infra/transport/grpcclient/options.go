@@ -53,13 +53,13 @@ func WithUserAgent(ua string) Option {
 	return func(o *options) { o.userAgent = ua }
 }
 
-// WithForwardedHeaders sets the incoming metadata keys that are copied to
+// WithForwardedHeaders adds incoming metadata keys that are copied to
 // outgoing calls.
 func WithForwardedHeaders(names ...string) Option {
 	return func(o *options) { o.forwarded = append(o.forwarded, names...) }
 }
 
-// WithHeaders sets headers sent with every call, as key and value pairs.
+// WithHeaders adds headers sent with every call, as key and value pairs.
 func WithHeaders(kv ...string) Option {
 	return func(o *options) {
 		if len(kv)%2 != 0 {

@@ -2,8 +2,9 @@
 
 gRPC transport for Webitel services: a server with the shared defaults
 (`grpcserver`), a client with discovery, retries and error conversion
-(`grpcclient`), an in-memory test server (`grpcserver/grpcservertest`) and the
-endpoint helpers used by service discovery (`endpoint`).
+(`grpcclient`), an in-memory test server (`grpcserver/grpcservertest`), the
+endpoint helpers used by service discovery (`endpoint`) and an egress policy for
+connections to tenant addresses (`egress`).
 
 ```bash
 go get github.com/webitel/webitel-go-kit/infra/transport
@@ -308,6 +309,20 @@ connection also records the `grpc.subchannel.*` metrics (connection attempts,
 disconnections, open connections), so failed connects to one instance show up
 even when calls go to the others.
 
+Mapping from `appconfig.GRPCConn`: the client takes `Client.CA`, `Client.Cert`
+and `Client.Key`; the top-level `CA`, `Cert` and `Key` are the server's.
+
+```go
+func clientConfig(c appconfig.GRPCConn) grpcclient.Config {
+	return grpcclient.Config{TLS: grpcclient.TLS{
+		Enabled: c.VerifyCerts,
+		CA:      c.Client.CA,
+		Cert:    c.Client.Cert,
+		Key:     c.Client.Key,
+	}}
+}
+```
+
 | Field | Default | Meaning |
 |---|---|---|
 | `TLS.Enabled` | `false` | TLS on; `CA` is then required, `Cert` and `Key` (both) turn on mutual TLS |
@@ -345,9 +360,10 @@ grpcclient.WithRetry(grpcclient.RetryPolicy{
 })
 ```
 
-`RESOURCE_EXHAUSTED` is retried with the backoff above whatever `RetryAfter` the
-server asks for, so with a long one the retries most likely get the same refusal;
-add it only for services with short limits.
+`RESOURCE_EXHAUSTED` from `infra/ratelimit` carries a pushback when `RetryAfter`
+is at most 1s, and grpc-go waits it before the retry instead of the backoff. A
+longer `RetryAfter` is not sent, so the retries use the backoff above and most
+likely get the same refusal; add the code only for services with short limits.
 
 ### Choose an instance
 
@@ -391,8 +407,8 @@ ctx = discovery.ContextWithSelector(ctx, discovery.Metadata("shard", "3"))
   metadata (the one the server handler got) to the outgoing call. Names are
   case-insensitive; a key already in the outgoing metadata is not overwritten.
 - `WithHeaders("from-service", "flow_manager")` adds the pairs to every call.
-- A call without a deadline gets `Config.Timeout`; a deadline already in the ctx
-  is kept.
+- A unary call without a deadline gets `Config.Timeout`; a deadline already in
+  the ctx is kept. Streams get no deadline.
 
 ### Targets from tenant data
 
@@ -440,6 +456,24 @@ proxy environment off.
   ones, in the order passed.
 - `WithKeepalive` replaces the default (ping after 1 minute idle, 20s timeout).
 - `WithDialOptions` adds `grpc.DialOption` values after the ones of the package.
+
+## Egress policy in an HTTP client
+
+Until there is an HTTP client in the kit, put `Policy.Control` into the dialer of
+your `http.Transport` and turn the proxy off: through a proxy the dialer connects
+to the proxy, so the policy checks the proxy address instead of the target.
+
+```go
+d := &net.Dialer{Timeout: 10 * time.Second, ControlContext: policy.Control}
+client := &http.Client{Transport: &http.Transport{
+	DialContext: d.DialContext,
+	Proxy:       nil,
+}}
+```
+
+Don't start from `http.DefaultTransport.(*http.Transport).Clone()` without
+setting `Proxy: nil`: it keeps `http.ProxyFromEnvironment`. Redirects need no
+extra handling: each one is a new connection and the policy checks it.
 
 ## Testing services
 
