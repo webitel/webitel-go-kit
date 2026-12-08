@@ -153,10 +153,8 @@ func (s *Server) serverOptions() []grpc.ServerOption {
 // interceptors returns the unary and stream chains, outermost first. The
 // interceptors of the service run last, in the order passed.
 func (s *Server) interceptors() ([]grpc.UnaryServerInterceptor, []grpc.StreamServerInterceptor) {
-	var (
-		unary  []grpc.UnaryServerInterceptor
-		stream []grpc.StreamServerInterceptor
-	)
+	unary := []grpc.UnaryServerInterceptor{s.unaryLogging, unaryErrors, unaryRecovery}
+	stream := []grpc.StreamServerInterceptor{s.streamLogging, streamErrors, streamRecovery}
 	unary = append(unary, s.opts.unary...)
 	stream = append(stream, s.opts.stream...)
 	return unary, stream

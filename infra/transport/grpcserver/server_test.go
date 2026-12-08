@@ -92,6 +92,42 @@ func dial(t *testing.T, s *Server, creds credentials.TransportCredentials) *grpc
 	return conn
 }
 
+// recordSpans installs a global tracer provider and W3C propagator for the
+// test and returns the exporter keeping the finished spans. Call it before
+// startServer: the server reads the globals in New.
+func recordSpans(t *testing.T) *tracetest.InMemoryExporter {
+	t.Helper()
+
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	origTP, origProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() {
+		otel.SetTracerProvider(origTP)
+		otel.SetTextMapPropagator(origProp)
+		require.NoError(t, tp.Shutdown(context.Background()))
+	})
+	return exp
+}
+
+// serverSpan waits for the server span of a TestService method.
+func serverSpan(t *testing.T, exp *tracetest.InMemoryExporter, method string) tracetest.SpanStub {
+	t.Helper()
+
+	var span tracetest.SpanStub
+	require.Eventually(t, func() bool {
+		for _, s := range exp.GetSpans() {
+			if s.Name == "Recv.grpc.testing.TestService."+method {
+				span = s
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+	return span
+}
+
 func recorderLogger(rec *logtest.Recorder) Option {
 	return WithLogger(logging.New(logging.WithProvider(rec)))
 }
@@ -468,16 +504,7 @@ func TestServer_PublicEndpoint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			exp := tracetest.NewInMemoryExporter()
-			tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-			origTP, origProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-			otel.SetTracerProvider(tp)
-			otel.SetTextMapPropagator(propagation.TraceContext{})
-			t.Cleanup(func() {
-				otel.SetTracerProvider(origTP)
-				otel.SetTextMapPropagator(origProp)
-				require.NoError(t, tp.Shutdown(context.Background()))
-			})
+			exp := recordSpans(t)
 
 			_, conn := startServer(t, &testService{}, Config{}, tt.opts...)
 
@@ -485,16 +512,7 @@ func TestServer_PublicEndpoint(t *testing.T) {
 			_, err := testgrpc.NewTestServiceClient(conn).UnaryCall(ctx, &testgrpc.SimpleRequest{})
 			require.NoError(t, err)
 
-			var span tracetest.SpanStub
-			require.Eventually(t, func() bool {
-				for _, s := range exp.GetSpans() {
-					if s.Name == "Recv.grpc.testing.TestService.UnaryCall" {
-						span = s
-						return true
-					}
-				}
-				return false
-			}, 5*time.Second, 10*time.Millisecond)
+			span := serverSpan(t, exp, "UnaryCall")
 
 			if tt.wantParent {
 				require.Equal(t, traceID, span.SpanContext.TraceID().String())
