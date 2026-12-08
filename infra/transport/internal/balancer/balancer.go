@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
+	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 	discoveryresolver "github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
 )
 
@@ -188,5 +189,24 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 	}
 	// The children are in TransientFailure: the picker of one returns its last
 	// connection error.
-	return known[0].picker.Pick(info)
+	res, err := known[0].picker.Pick(info)
+	if errors.Is(err, egress.ErrDenied) {
+		return res, deniedError{err: err}
+	}
+	return res, err
+}
+
+// deniedError is the status error a call ends with when the egress policy
+// refuses the address: grpc neither retries it nor waits for ready. It wraps
+// the connection error, so errors.Is finds [egress.ErrDenied].
+type deniedError struct {
+	err error
+}
+
+func (e deniedError) Error() string { return e.err.Error() }
+
+func (e deniedError) Unwrap() error { return e.err }
+
+func (e deniedError) GRPCStatus() *status.Status {
+	return status.New(codes.Unavailable, e.err.Error())
 }

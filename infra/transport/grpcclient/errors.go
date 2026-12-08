@@ -13,8 +13,10 @@ import (
 
 // convertError turns the gRPC status error of a failed call into a
 // pkg/errors value with the code, the ID and the detail the server sent.
-// Errors that already have a code, io.EOF and errors that are not a status
-// are returned as is.
+// The result keeps err as its cause, so errors.Is still finds what a status
+// made on the client side wraps, such as an egress refusal. Errors that
+// already have a code, io.EOF and errors that are not a status are returned
+// as is.
 func convertError(err error) error {
 	if err == nil || err == io.EOF {
 		return err
@@ -26,10 +28,11 @@ func convertError(err error) error {
 	if !errors.As(err, &s) {
 		return err
 	}
-	if conv := errors.FromStatus(s.GRPCStatus()); conv != nil {
-		return conv
+	conv := errors.FromStatus(s.GRPCStatus())
+	if conv == nil {
+		return err
 	}
-	return err
+	return errors.Wrap(conv, errors.WithCause(err))
 }
 
 func unaryErrors(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {

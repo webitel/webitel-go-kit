@@ -398,8 +398,20 @@ conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
 )
 ```
 
-A refused address fails the call with `UNAVAILABLE`. The policy applies to every
-dial, also after `WithDialOptions`, and turns the proxy environment off.
+A refused address fails the call at once with `UNAVAILABLE`: it is not retried,
+and a wait-for-ready call does not wait. Detect it with
+`errors.Is(err, egress.ErrDenied)` and map it to your own error, such as
+`InvalidArgument` for an address from settings:
+
+```go
+_, err := client.Notify(ctx, req)
+if errors.Is(err, egress.ErrDenied) {
+	return errors.InvalidArgument("integration address is not allowed", errors.WithCause(err))
+}
+```
+
+The policy applies to every dial, also after `WithDialOptions`, and turns the
+proxy environment off.
 
 ### Other options
 

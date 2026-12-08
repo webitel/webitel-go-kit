@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
+	"github.com/webitel/webitel-go-kit/pkg/errors"
 	"github.com/webitel/webitel-go-kit/pkg/logging"
 
 	"github.com/webitel/webitel-go-kit/infra/transport/egress"
@@ -409,19 +410,26 @@ func TestDial_Egress(t *testing.T) {
 	})
 
 	tests := []struct {
-		name    string
-		opts    []Option
-		wantErr string
+		name       string
+		opts       []Option
+		callOpts   []grpc.CallOption
+		wantDenied bool
 	}{
 		{
-			name:    "loopback denied",
-			opts:    []Option{WithEgressPolicy(egress.Policy{})},
-			wantErr: "egress: address not allowed",
+			name:       "loopback denied",
+			opts:       []Option{WithEgressPolicy(egress.Policy{})},
+			wantDenied: true,
 		},
 		{
-			name:    "after custom dialer",
-			opts:    []Option{WithEgressPolicy(egress.Policy{}), WithDialOptions(plainDialer)},
-			wantErr: "egress: address not allowed",
+			name:       "denied with wait for ready",
+			opts:       []Option{WithEgressPolicy(egress.Policy{})},
+			callOpts:   []grpc.CallOption{grpc.WaitForReady(true)},
+			wantDenied: true,
+		},
+		{
+			name:       "after custom dialer",
+			opts:       []Option{WithEgressPolicy(egress.Policy{}), WithDialOptions(plainDialer)},
+			wantDenied: true,
 		},
 		{
 			name: "allowed prefix",
@@ -430,15 +438,23 @@ func TestDial_Egress(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := dial(t, "passthrough:///"+startServer(t, &testService{}), Config{}, tt.opts...)
+			svc := &testService{}
+			c := dial(t, "passthrough:///"+startServer(t, svc), Config{}, tt.opts...)
 
-			err := call(t.Context(), c)
-			if tt.wantErr == "" {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			_, err := c.EmptyCall(ctx, &testgrpc.Empty{}, tt.callOpts...)
+			if !tt.wantDenied {
 				require.NoError(t, err)
 				return
 			}
-			assert.Equal(t, codes.Unavailable, status.Code(err))
-			assert.Contains(t, err.Error(), tt.wantErr)
+			require.ErrorIs(t, err, egress.ErrDenied)
+			assert.Equal(t, codes.Unavailable, errors.Code(err))
+			assert.Contains(t, err.Error(), "egress: address not allowed")
+			// The default policy retries Unavailable after 100ms at the most.
+			assert.Less(t, time.Since(start), 100*time.Millisecond, "the call is retried or waits")
+			assert.Zero(t, svc.attempts.Load())
 		})
 	}
 }

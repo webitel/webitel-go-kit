@@ -3,6 +3,7 @@ package balancer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
+	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 	discoveryresolver "github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
 	"github.com/webitel/webitel-go-kit/pkg/logging"
 )
@@ -33,7 +35,10 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-var errConnRefused = errors.New("connection refused")
+var (
+	errConnRefused = errors.New("connection refused")
+	errDenied      = fmt.Errorf("dial tcp 10.0.0.5:80: %w: 10.0.0.5:80", egress.ErrDenied)
+)
 
 type fakePicker struct {
 	id  string
@@ -129,6 +134,10 @@ func TestPicker_Sticky(t *testing.T) {
 			name: "failed instance", id: "b", state: connectivity.TransientFailure, childErr: errConnRefused,
 			wantErr: errConnRefused,
 		},
+		{
+			name: "denied instance", id: "b", state: connectivity.TransientFailure, childErr: errDenied,
+			wantErr: egress.ErrDenied, wantCode: codes.Unavailable, wantMsg: errDenied.Error(),
+		},
 		{name: "idle instance", id: "b", state: connectivity.Idle, wantErr: balancer.ErrNoSubConnAvailable, wantExitIdle: true},
 	}
 	for _, tt := range tests {
@@ -143,14 +152,16 @@ func TestPicker_Sticky(t *testing.T) {
 
 			for range 3 {
 				got, err := pick(t, ctx, p)
-				switch {
-				case tt.wantErr != nil:
+				if tt.wantErr != nil {
 					require.ErrorIs(t, err, tt.wantErr)
-					_, isStatus := status.FromError(err)
-					assert.False(t, isStatus, "a status error drops the call: %v", err)
+				}
+				switch {
 				case tt.wantCode != codes.OK:
 					require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
 					assert.Equal(t, tt.wantMsg, status.Convert(err).Message())
+				case tt.wantErr != nil:
+					_, isStatus := status.FromError(err)
+					assert.False(t, isStatus, "a status error drops the call: %v", err)
 				default:
 					require.NoError(t, err)
 					assert.Equal(t, tt.want, got)

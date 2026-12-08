@@ -2,6 +2,8 @@ package grpcclient
 
 import (
 	"context"
+	stderrors "errors"
+	"fmt"
 	"io"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 func TestErrorsInterceptor(t *testing.T) {
 	notFound := status.Error(codes.NotFound,
 		`{"id":"storage.file.not_found","detail":"file 7 not found","code":404,"status":"Not Found"}`)
+	errLocal := stderrors.New("local")
 
 	tests := []struct {
 		name      string
@@ -28,6 +31,7 @@ func TestErrorsInterceptor(t *testing.T) {
 		wantCode  codes.Code
 		wantID    string
 		wantText  string
+		wantIs    error
 	}{
 		{
 			name:      "gateway body",
@@ -57,6 +61,15 @@ func TestErrorsInterceptor(t *testing.T) {
 			wantCode: codes.Aborted,
 			wantText: "x",
 		},
+		{
+			name: "status wrapping an error",
+			opts: []Option{WithUnaryInterceptors(func(context.Context, string, any, any, *grpc.ClientConn, grpc.UnaryInvoker, ...grpc.CallOption) error {
+				return fmt.Errorf("%w: %w", errLocal, status.Error(codes.Aborted, "x"))
+			})},
+			wantCode: codes.Aborted,
+			wantText: "x",
+			wantIs:   errLocal,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,6 +88,9 @@ func TestErrorsInterceptor(t *testing.T) {
 			assert.Equal(t, tt.wantID, errors.ID(err))
 			if tt.wantText != "" {
 				assert.Equal(t, tt.wantText, err.Error())
+			}
+			if tt.wantIs != nil {
+				assert.ErrorIs(t, err, tt.wantIs)
 			}
 		})
 	}
