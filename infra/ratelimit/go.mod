@@ -6,7 +6,7 @@ require (
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/redis/go-redis/v9 v9.18.0
 	github.com/stretchr/testify v1.11.1
-	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261207152145-1f0d6d2e5d16
+	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261208113943-e4d3e71fd0ca
 	golang.org/x/time v0.15.0
 	google.golang.org/grpc v1.80.0
 )

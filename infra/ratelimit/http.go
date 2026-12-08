@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"github.com/webitel/webitel-go-kit/pkg/errors"
-	"google.golang.org/grpc/codes"
 )
 
 // // HttpAddress [Value]
@@ -115,17 +114,13 @@ type httpError struct {
 }
 
 // HttpWriteError writes err as a JSON error response.
+// Errors with a client code keep it; others are written as a generic 500.
 func HttpWriteError(w http.ResponseWriter, err error) {
 	const mediatype = "application/json; charset=utf-8"
 
-	var body httpError
-	switch errors.Code(err) {
-	case codes.ResourceExhausted:
-		body = httpError{Code: http.StatusTooManyRequests, Status: errors.ID(err), Message: err.Error()}
-	case codes.PermissionDenied:
-		body = httpError{Code: http.StatusForbidden, Status: errors.ID(err), Message: err.Error()}
-	default:
-		body = httpError{Code: http.StatusInternalServerError, Message: http.StatusText(http.StatusInternalServerError)}
+	body := httpError{Code: http.StatusInternalServerError, Message: http.StatusText(http.StatusInternalServerError)}
+	if code := errors.HTTPStatusFromCode(errors.Code(err)); code < http.StatusInternalServerError {
+		body = httpError{Code: code, Status: errors.ID(err), Message: err.Error()}
 	}
 
 	// Marshaling a struct of an integer and strings cannot fail.

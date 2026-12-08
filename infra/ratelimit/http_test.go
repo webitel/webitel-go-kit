@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/webitel/webitel-go-kit/pkg/errors"
 )
 
 const (
@@ -26,6 +27,18 @@ func TestHttpWriteError(t *testing.T) {
 		{"flood wait", ErrFloodWait, http.StatusTooManyRequests, bodyFloodWait},
 		{"rate limit error", &Error{}, http.StatusTooManyRequests, bodyFloodWait},
 		{"forbidden", ErrForbidden, http.StatusForbidden, bodyForbidden},
+		{
+			"unauthenticated", errors.Unauthenticated("no session", errors.WithID("app.auth.required")),
+			http.StatusUnauthorized, `{"code":401,"status":"app.auth.required","message":"no session"}`,
+		},
+		{
+			"not found", errors.NotFound("no such rule", errors.WithID("app.rule.not_found")),
+			http.StatusNotFound, `{"code":404,"status":"app.rule.not_found","message":"no such rule"}`,
+		},
+		{
+			"internal text is hidden", errors.Internal("dial tcp 10.0.0.1:6379: refused", errors.WithID("app.redis.down")),
+			http.StatusInternalServerError, `{"code":500,"message":"Internal Server Error"}`,
+		},
 		{
 			"unknown", stderrors.New("redis: timeout"), http.StatusInternalServerError,
 			`{"code":500,"message":"Internal Server Error"}`,
