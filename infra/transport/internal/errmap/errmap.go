@@ -79,6 +79,10 @@ func IsServerCode(c codes.Code) bool {
 	case codes.Unknown, codes.Internal, codes.Unavailable,
 		codes.DataLoss, codes.Unimplemented, codes.DeadlineExceeded:
 		return true
+	case codes.OK, codes.Canceled, codes.InvalidArgument, codes.NotFound, codes.AlreadyExists,
+		codes.PermissionDenied, codes.ResourceExhausted, codes.FailedPrecondition, codes.Aborted,
+		codes.OutOfRange, codes.Unauthenticated:
+		return false
 	default:
 		return false
 	}
@@ -117,6 +121,8 @@ func DefaultID(c codes.Code) string {
 		return IDDataLoss
 	case codes.Unauthenticated:
 		return IDUnauthenticated
+	case codes.OK, codes.Internal:
+		return IDInternal
 	default:
 		return IDInternal
 	}
@@ -152,6 +158,10 @@ func generic(c codes.Code) string {
 		return "method not implemented"
 	case codes.Unavailable:
 		return "service unavailable"
+	case codes.OK, codes.Unknown, codes.InvalidArgument, codes.NotFound, codes.AlreadyExists,
+		codes.PermissionDenied, codes.ResourceExhausted, codes.FailedPrecondition, codes.Aborted,
+		codes.OutOfRange, codes.Internal, codes.DataLoss, codes.Unauthenticated:
+		return "internal error"
 	default:
 		return "internal error"
 	}

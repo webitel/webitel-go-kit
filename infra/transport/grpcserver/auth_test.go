@@ -208,7 +208,7 @@ func TestAuth(t *testing.T) {
 				case len(v) == 0 || (v[0] != "ok" && v[0] != "nil-context"):
 					return nil, errors.Unauthenticated("token is missing")
 				case v[0] == "nil-context":
-					return nil, nil
+					return nil, nil //nolint:nilnil // a nil context without an error is the contract violation under test
 				}
 
 				return context.WithValue(ctx, userKey{}, "user-1"), nil

@@ -35,6 +35,8 @@ func TestCheck(t *testing.T) {
 		{
 			name: "CA and key pair",
 			files: func(t *testing.T, dir string) Files {
+				t.Helper()
+
 				caFile, certFile, keyFile := tlstest.NewCA(t).Write(t, dir, "svc")
 
 				return Files{CA: caFile, Cert: certFile, Key: keyFile}
@@ -43,6 +45,8 @@ func TestCheck(t *testing.T) {
 		{
 			name: "CA only",
 			files: func(t *testing.T, dir string) Files {
+				t.Helper()
+
 				caFile, _, _ := tlstest.NewCA(t).Write(t, dir, "svc")
 
 				return Files{CA: caFile}
@@ -56,6 +60,8 @@ func TestCheck(t *testing.T) {
 		{
 			name: "cert without key",
 			files: func(t *testing.T, dir string) Files {
+				t.Helper()
+
 				_, certFile, _ := tlstest.NewCA(t).Write(t, dir, "svc")
 
 				return Files{Cert: certFile}
@@ -65,6 +71,8 @@ func TestCheck(t *testing.T) {
 		{
 			name: "key in another directory",
 			files: func(t *testing.T, dir string) Files {
+				t.Helper()
+
 				_, certFile, keyFile := tlstest.NewCA(t).Write(t, dir, "svc")
 				other := filepath.Join(t.TempDir(), "key.pem")
 				require.NoError(t, os.Rename(keyFile, other))
@@ -76,6 +84,8 @@ func TestCheck(t *testing.T) {
 		{
 			name: "garbage in cert",
 			files: func(t *testing.T, dir string) Files {
+				t.Helper()
+
 				_, certFile, keyFile := tlstest.NewCA(t).Write(t, dir, "svc")
 				require.NoError(t, os.WriteFile(certFile, []byte("garbage"), 0o600))
 
@@ -86,6 +96,8 @@ func TestCheck(t *testing.T) {
 		{
 			name: "CA without certificates",
 			files: func(t *testing.T, dir string) Files {
+				t.Helper()
+
 				caFile := filepath.Join(dir, "ca.pem")
 				require.NoError(t, os.WriteFile(caFile, []byte("not a cert"), 0o600))
 
@@ -96,6 +108,8 @@ func TestCheck(t *testing.T) {
 		{
 			name: "missing file",
 			files: func(t *testing.T, dir string) Files {
+				t.Helper()
+
 				return Files{CA: filepath.Join(dir, "ca.pem")}
 			},
 			wantErr: "read CA",
@@ -119,7 +133,7 @@ func TestProviderReload(t *testing.T) {
 	ca := tlstest.NewCA(t)
 	dir := t.TempDir()
 	caFile, certFile, keyFile := ca.Write(t, dir, "svc")
-	p, err := newProvider(Files{CA: caFile, Cert: certFile, Key: keyFile}, 20*time.Millisecond)
+	p, err := newProviderWithRefresh(Files{CA: caFile, Cert: certFile, Key: keyFile}, 20*time.Millisecond)
 	require.NoError(t, err)
 	t.Cleanup(p.Close)
 
@@ -146,7 +160,7 @@ func TestProviderKeepsLastGoodPair(t *testing.T) {
 	ca := tlstest.NewCA(t)
 	dir := t.TempDir()
 	caFile, certFile, keyFile := ca.Write(t, dir, "svc")
-	p, err := newProvider(Files{CA: caFile, Cert: certFile, Key: keyFile}, refresh)
+	p, err := newProviderWithRefresh(Files{CA: caFile, Cert: certFile, Key: keyFile}, refresh)
 	require.NoError(t, err)
 	t.Cleanup(p.Close)
 

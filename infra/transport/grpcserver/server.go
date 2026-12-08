@@ -200,7 +200,7 @@ func (s *Server) serverOptions() []grpc.ServerOption {
 		grpc.WaitForHandlers(true),
 	}
 
-	return append(opts, s.opts.serverOptions...)
+	return slices.Concat(opts, s.opts.serverOptions)
 }
 
 // interceptors returns the unary and stream chains, outermost first. The
@@ -436,7 +436,7 @@ func (s *Server) Stop(ctx context.Context) error {
 		return nil
 	}
 
-	s.stopErr = s.stop(ctx)
+	s.stopErr = s.stopGracefully(ctx)
 
 	return s.stopErr
 }
@@ -462,7 +462,7 @@ func (s *Server) waitStopped(ctx context.Context) error {
 	}
 }
 
-func (s *Server) stop(ctx context.Context) error {
+func (s *Server) stopGracefully(ctx context.Context) error {
 	graceful := make(chan struct{})
 
 	go func() {

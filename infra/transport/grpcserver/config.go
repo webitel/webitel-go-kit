@@ -68,6 +68,8 @@ func (a ClientAuth) tlsType() tls.ClientAuthType {
 		return tls.VerifyClientCertIfGiven
 	case ClientCertRequire:
 		return tls.RequireAndVerifyClientCert
+	case ClientCertNone:
+		return tls.NoClientCert
 	default:
 		return tls.NoClientCert
 	}

@@ -120,7 +120,7 @@ func TestLoggingInterceptor(t *testing.T) {
 			assert.Equal(t, attribute.INT64, recordAttr(r, "duration").Type())
 
 			if tt.wantErr != "" {
-				assert.Contains(t, recordAttr(r, "error").Emit(), tt.wantErr)
+				assert.Contains(t, recordAttr(r, "error").String(), tt.wantErr)
 			}
 		})
 	}

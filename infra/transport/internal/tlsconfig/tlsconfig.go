@@ -71,10 +71,10 @@ func Check(f Files) error {
 // reread fails, the provider keeps the last valid key material. The caller
 // must call Close on the provider to stop the reread goroutine.
 func NewProvider(f Files) (certprovider.Provider, error) {
-	return newProvider(f, refreshDuration)
+	return newProviderWithRefresh(f, refreshDuration)
 }
 
-func newProvider(f Files, refresh time.Duration) (certprovider.Provider, error) {
+func newProviderWithRefresh(f Files, refresh time.Duration) (certprovider.Provider, error) {
 	p, err := pemfile.NewProvider(pemfile.Options{
 		CertFile:        f.Cert,
 		KeyFile:         f.Key,

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"testing"
 
+	middleware "github.com/grpc-ecosystem/go-grpc-middleware/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -19,15 +20,6 @@ import (
 
 	"github.com/webitel/webitel-go-kit/infra/transport/internal/tlstest"
 )
-
-// contextStream is a server stream that only has a context.
-type contextStream struct {
-	grpc.ServerStream
-
-	ctx context.Context
-}
-
-func (s *contextStream) Context() context.Context { return s.ctx }
 
 func TestClientIP(t *testing.T) {
 	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::/8")}
@@ -138,7 +130,7 @@ func TestClientIP(t *testing.T) {
 					got, ok = ClientIP(ctx)
 					md, _ = metadata.FromIncomingContext(ctx)
 
-					return nil, nil
+					return struct{}{}, nil
 				})
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantOK, ok)
@@ -146,7 +138,7 @@ func TestClientIP(t *testing.T) {
 			assert.Equal(t, tt.md, md, "the handler gets the metadata of the call")
 
 			got, ok, md = netip.Addr{}, false, nil
-			err = streamRealIP(trusted)(nil, &contextStream{ctx: ctx}, &grpc.StreamServerInfo{FullMethod: "/pkg.S/M"},
+			err = streamRealIP(trusted)(nil, &middleware.WrappedServerStream{WrappedContext: ctx}, &grpc.StreamServerInfo{FullMethod: "/pkg.S/M"},
 				func(_ any, ss grpc.ServerStream) error {
 					got, ok = ClientIP(ss.Context())
 					md, _ = metadata.FromIncomingContext(ss.Context())
