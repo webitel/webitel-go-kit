@@ -293,7 +293,7 @@ func newStorage(d discovery.Discovery, log *logging.Logger) (storagepb.StorageCl
 		grpcclient.WithDiscovery(d),
 		grpcclient.WithLogger(log),
 		grpcclient.WithUserAgent("contacts/26.02.0"),
-		grpcclient.WithForwardedHeaders(auth.TokenHeader),
+		grpcclient.WithForwardedToken(auth.TokenHeader),
 	)
 	if err != nil {
 		return nil, nil, err
@@ -403,8 +403,16 @@ ctx = discovery.ContextWithSelector(ctx, discovery.Metadata("shard", "3"))
 
 ### Headers and timeout
 
-- `WithForwardedHeaders("x-webitel-access", …)` copies the keys from the incoming
-  metadata (the one the server handler got) to the outgoing call. Names are
+- `WithForwardedToken(auth.TokenHeader)` sends the access token of the incoming
+  call (the one the server handler got) with every outgoing call. It is sent as
+  per-RPC credentials that require TLS, so gRPC never sends it over a plaintext
+  connection, and `Dial` fails without `Config.TLS.Enabled`. A token already in
+  the outgoing metadata, such as one taken from a stored session, is kept and
+  not duplicated; a call whose incoming metadata has no token goes without it.
+  `Dial` also rejects the option together with `WithEgressPolicy` and when the
+  same key is in `WithForwardedHeaders`.
+- `WithForwardedHeaders(keys...)` copies other keys from the incoming
+  metadata to the outgoing call, over any connection. Names are
   case-insensitive; a key already in the outgoing metadata is not overwritten.
 - `WithHeaders("from-service", "flow_manager")` adds the pairs to every call.
 - A unary call without a deadline gets `Config.Timeout`; a deadline already in
@@ -430,9 +438,10 @@ and a bare `host:port` (resolved through DNS). A target with an authority, such 
 
 The connection above is plaintext. Headers from `WithForwardedHeaders` and
 `WithHeaders` are sent to that target too, so configure on such a connection
-only the headers the target may receive. Trace context and baggage are not sent,
-and the connection records traces but no metrics: their `grpc.target` label
-would be the tenant host. Count tenant calls in your own interceptor with a
+only the headers the target may receive. `WithForwardedToken` is refused with
+the policy, so the access token does not reach the target. Trace context and
+baggage are not sent, and the connection records traces but no metrics: their
+`grpc.target` label would be the tenant host. Count tenant calls in your own interceptor with a
 bounded label, such as the integration type.
 
 A refused address fails the call at once with `UNAVAILABLE`: it is not retried,
