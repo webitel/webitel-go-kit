@@ -44,7 +44,8 @@ func violationsDetail(err *protovalidate.ValidationError) (detail string, ruleID
 // validationError maps an error of [protovalidate.Validator.Validate]:
 // violations are InvalidArgument, anything else is a bug of the service.
 func validationError(err error) error {
-	if verr, ok := err.(*protovalidate.ValidationError); ok {
+	var verr *protovalidate.ValidationError
+	if errors.As(err, &verr) {
 		detail, ruleIDs := violationsDetail(verr)
 		return errors.Wrap(&violationsError{detail: detail, ruleIDs: ruleIDs},
 			errors.WithCode(codes.InvalidArgument), errors.WithID(IDBadArgs))

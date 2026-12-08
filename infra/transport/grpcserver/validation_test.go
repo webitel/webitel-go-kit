@@ -2,6 +2,7 @@ package grpcserver
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	validatepb "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
@@ -171,4 +172,15 @@ func TestValidationError_Compilation(t *testing.T) {
 		assert.Equal(t, codes.Internal, errors.Code(got))
 		assert.Equal(t, "internal error", errors.FromStatus(errmap.Status(got)).Error())
 	}
+}
+
+func TestValidationError_Wrapped(t *testing.T) {
+	verr := &protovalidate.ValidationError{Violations: []*protovalidate.Violation{{Proto: &validatepb.Violation{
+		Message: proto.String("value is required"), RuleId: proto.String("required"),
+	}}}}
+
+	got := validationError(fmt.Errorf("validate: %w", verr))
+	assert.Equal(t, codes.InvalidArgument, errors.Code(got))
+	assert.Equal(t, IDBadArgs, errors.ID(got))
+	assert.Equal(t, "value is required", got.Error())
 }
