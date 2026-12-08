@@ -14,6 +14,7 @@ import (
 func TestForwardedHeaders(t *testing.T) {
 	tests := []struct {
 		name     string
+		names    []string
 		in       metadata.MD
 		out      metadata.MD
 		wantAcc  []string
@@ -32,18 +33,28 @@ func TestForwardedHeaders(t *testing.T) {
 			wantAcc: []string{"explicit"},
 		},
 		{
+			name:    "duplicate names",
+			names:   []string{"X-Webitel-Access", "x-webitel-access", "X-WEBITEL-ACCESS"},
+			in:      metadata.Pairs("x-webitel-access", "tok"),
+			wantAcc: []string{"tok"},
+		},
+		{
 			name: "nothing incoming",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			names := tt.names
+			if names == nil {
+				names = []string{"X-Webitel-Access"}
+			}
 			var got metadata.MD
 			c := dial(t, "passthrough:///"+startServer(t, &testService{
 				emptyCall: func(ctx context.Context, _ int32) error {
 					got, _ = metadata.FromIncomingContext(ctx)
 					return nil
 				},
-			}), Config{}, WithForwardedHeaders("X-Webitel-Access"))
+			}), Config{}, WithForwardedHeaders(names...))
 
 			ctx := t.Context()
 			if tt.in != nil {
