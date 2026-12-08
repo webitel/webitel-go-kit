@@ -13,7 +13,9 @@ import (
 )
 
 // statusError is a handler error with the status the client receives:
-// grpc-go sends st, the logging interceptor logs err.
+// grpc-go sends st, the logging interceptor logs err. Error returns the
+// message of st, so the text of err does not reach the client when an
+// interceptor outside the chain wraps the error.
 type statusError struct {
 	st  *status.Status
 	err error
@@ -23,7 +25,7 @@ func (e *statusError) GRPCStatus() *status.Status { return e.st }
 
 func (e *statusError) Unwrap() error { return e.err }
 
-func (e *statusError) Error() string { return e.err.Error() }
+func (e *statusError) Error() string { return e.st.Message() }
 
 // attributer is an error with attributes for the span and the log record.
 type attributer interface {

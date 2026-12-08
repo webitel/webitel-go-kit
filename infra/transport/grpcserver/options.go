@@ -91,7 +91,10 @@ func WithStreamInterceptors(i ...grpc.StreamServerInterceptor) Option {
 }
 
 // WithServerOptions appends gRPC server options. They are applied after the
-// defaults and can override them.
+// defaults and can override them. Pass interceptors with
+// [WithUnaryInterceptors] and [WithStreamInterceptors]: grpc.UnaryInterceptor
+// and grpc.StreamInterceptor passed here run outside the logging, errors and
+// recovery interceptors.
 func WithServerOptions(opts ...grpc.ServerOption) Option {
 	return func(o *options) {
 		o.serverOptions = append(o.serverOptions, opts...)

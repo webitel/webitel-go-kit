@@ -21,13 +21,15 @@ func TestRecovery(t *testing.T) {
 	const panicMsg = `{"id":"api.process.panic","detail":"internal error","code":500,"status":"Internal Server Error"}`
 
 	tests := []struct {
-		name string
-		svc  func(panicOnce func()) *testService
-		opts func(panicOnce func()) []Option
-		call func(context.Context, testgrpc.TestServiceClient) error
+		name   string
+		method string
+		svc    func(panicOnce func()) *testService
+		opts   func(panicOnce func()) []Option
+		call   func(context.Context, testgrpc.TestServiceClient) error
 	}{
 		{
-			name: "unary handler",
+			name:   "unary handler",
+			method: "UnaryCall",
 			svc: func(panicOnce func()) *testService {
 				return &testService{
 					unaryCall: func(context.Context, *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
@@ -39,7 +41,8 @@ func TestRecovery(t *testing.T) {
 			call: unaryCall,
 		},
 		{
-			name: "stream handler",
+			name:   "stream handler",
+			method: "StreamingOutputCall",
 			svc: func(panicOnce func()) *testService {
 				return &testService{
 					streamingOutputCall: func(_ *testgrpc.StreamingOutputCallRequest, stream grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
@@ -51,7 +54,8 @@ func TestRecovery(t *testing.T) {
 			call: streamCall,
 		},
 		{
-			name: "service interceptor",
+			name:   "service interceptor",
+			method: "UnaryCall",
 			opts: func(panicOnce func()) []Option {
 				return []Option{WithUnaryInterceptors(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 					panicOnce()
@@ -73,6 +77,7 @@ func TestRecovery(t *testing.T) {
 			if tt.svc != nil {
 				svc = tt.svc(panicOnce)
 			}
+			exp := recordSpans(t)
 			rec := logtest.NewRecorder()
 			opts := []Option{debugLogger(rec)}
 			if tt.opts != nil {
@@ -91,6 +96,8 @@ func TestRecovery(t *testing.T) {
 			require.Len(t, records, 1)
 			assert.Equal(t, logging.LevelError.Severity(), records[0].Severity())
 			assert.Contains(t, recordAttr(records[0], semconv.ExceptionStacktraceKey).AsString(), "recovery_test.go")
+			span := serverSpan(t, exp, tt.method)
+			assert.Contains(t, exceptionAttr(span, semconv.ExceptionStacktraceKey), "recovery_test.go")
 
 			require.NoError(t, tt.call(t.Context(), client))
 		})
