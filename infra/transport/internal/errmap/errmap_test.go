@@ -20,6 +20,12 @@ const (
 	unavailableJSON = `{"id":"storage.db.down","detail":"db is down","code":503,"status":"Service Unavailable"}`
 )
 
+type grpcStatusError struct{ st *status.Status }
+
+func (grpcStatusError) Error() string { return "custom" }
+
+func (e grpcStatusError) GRPCStatus() *status.Status { return e.st }
+
 func TestStatus(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -125,6 +131,27 @@ func TestStatus(t *testing.T) {
 			wantCode:   codes.NotFound,
 			wantID:     "storage.file.not_found",
 			wantDetail: "no file",
+		},
+		{
+			name:       "GRPCStatus returns nil",
+			err:        grpcStatusError{},
+			wantCode:   codes.Internal,
+			wantID:     IDInternal,
+			wantDetail: "internal error",
+		},
+		{
+			name:       "GRPCStatus returns ok",
+			err:        grpcStatusError{st: status.New(codes.OK, "")},
+			wantCode:   codes.Internal,
+			wantID:     IDInternal,
+			wantDetail: "internal error",
+		},
+		{
+			name:       "pkg/errors with ok code",
+			err:        errors.New("x", errors.WithCode(codes.OK)),
+			wantCode:   codes.Internal,
+			wantID:     IDInternal,
+			wantDetail: "internal error",
 		},
 	}
 

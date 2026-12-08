@@ -40,14 +40,14 @@ func Status(err error) *status.Status {
 		code   codes.Code
 		id     string
 		detail string
-		gs     interface{ GRPCStatus() *status.Status }
+		st     = grpcStatus(err)
 	)
 
 	switch {
 	case hasCode(err):
 		code, id, detail = errors.Code(err), errors.ID(err), err.Error()
-	case errors.As(err, &gs):
-		e := errors.FromStatus(gs.GRPCStatus())
+	case st != nil:
+		e := errors.FromStatus(st)
 		code, id, detail = errors.Code(e), errors.ID(e), e.Error()
 	case errors.Is(err, context.Canceled):
 		code, detail = codes.Canceled, generic(codes.Canceled)
@@ -55,6 +55,10 @@ func Status(err error) *status.Status {
 		code, detail = codes.DeadlineExceeded, generic(codes.DeadlineExceeded)
 	default:
 		code, detail = codes.Internal, generic(codes.Internal)
+	}
+
+	if code == codes.OK {
+		code = codes.Internal
 	}
 
 	if id == "" {
@@ -116,6 +120,20 @@ func DefaultID(c codes.Code) string {
 	default:
 		return IDInternal
 	}
+}
+
+// grpcStatus returns the non-OK status carried by err, or nil.
+func grpcStatus(err error) *status.Status {
+	var gs interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &gs) {
+		return nil
+	}
+
+	if st := gs.GRPCStatus(); st != nil && st.Code() != codes.OK {
+		return st
+	}
+
+	return nil
 }
 
 func hasCode(err error) bool {
