@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,6 +98,11 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	}
 	if err := checkMethods("WithServiceMethods", o.serviceMethods); err != nil {
 		return nil, err
+	}
+	for _, m := range o.serviceMethods {
+		if slices.Contains(o.publicMethods, m) {
+			return nil, fmt.Errorf("grpcserver: method %q is passed to both WithPublicMethods and WithServiceMethods", m)
+		}
 	}
 	if len(o.serviceMethods) > 0 && (!cfg.TLS.Enabled || cfg.TLS.ClientAuth == ClientCertNone) {
 		return nil, errors.New("grpcserver: WithServiceMethods requires TLS with client certificates")

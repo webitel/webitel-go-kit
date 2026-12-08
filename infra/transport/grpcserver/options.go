@@ -64,8 +64,9 @@ func WithPublicMethods(m ...string) Option {
 
 // WithServiceMethods lets the methods m skip auth; only the peers that the
 // policy of [WithAuthzPolicy] allows may call them. Each method is a full
-// name, "/pkg.Service/Method"; [New] rejects any other form and requires
-// WithAuthzPolicy with this option.
+// name, "/pkg.Service/Method", and not one of [WithPublicMethods]. [New]
+// requires WithAuthzPolicy with this option, and every Allow rule that covers
+// one of m must list Principals, none of them "" or "*".
 func WithServiceMethods(m ...string) Option {
 	return func(o *options) {
 		o.serviceMethods = append(o.serviceMethods, m...)

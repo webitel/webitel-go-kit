@@ -191,14 +191,15 @@ srv, err := grpcserver.New(grpcserver.Config{
 - A call that no `Allow` rule matches, or that a `Deny` rule matches, fails with
   `PermissionDenied`. `Methods` are `/pkg.Service/Method` or `/pkg.Service/*`;
   a rule without `Methods` covers any method.
-- `Principals` are matched against the certificate's URI SAN, then its DNS SAN,
-  then its subject. `""` matches a call without a certificate. `Principals` need
-  TLS with client certificates.
+- `Principals` are matched against the certificate's URI SANs if it has any,
+  else its DNS SANs, else its subject. `"im-*"` and `"*.svc"` match by prefix
+  and suffix, `"*"` matches any certificate, `""` matches a call without one. A
+  rule without `Principals` matches any peer. `Principals` need TLS with client
+  certificates.
 - `WithServiceMethods` requires `WithAuthzPolicy` and TLS with `ClientAuth` other
-  than `ClientCertNone`.
-- Under `ClientCertVerifyIfGiven`, every `Allow` rule that covers a service method
-  must list `Principals` and must not contain `""`. Under `ClientCertRequire`, a
-  rule without `Principals` means any verified client certificate.
+  than `ClientCertNone`. A method cannot be both public and a service method.
+- Every `Allow` rule that covers a service method must list `Principals`, none of
+  them `""` or `"*"`, whatever the `ClientAuth`.
 - `VerifiedPeer(ctx)` returns the client's leaf certificate when its chain was
   verified.
 

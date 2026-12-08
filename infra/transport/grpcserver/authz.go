@@ -22,8 +22,10 @@ type AuthzPolicy struct {
 // AuthzRule matches a call by the peer's certificate and the method.
 type AuthzRule struct {
 	Name string
-	// Principals are DNS SANs of the client certificate. "" matches a call
-	// without a certificate; none matches any peer.
+	// Principals identify the client certificate: each is matched against its
+	// URI SANs if it has any, else its DNS SANs, else its subject. "x*" and
+	// "*x" match by prefix and suffix, "*" matches any certificate, and ""
+	// matches a call without one. None matches any peer.
 	Principals []string
 	// Methods are "/pkg.Service/Method" or "/pkg.Service/*"; none matches any
 	// method.
@@ -85,7 +87,7 @@ func newAuthz(p AuthzPolicy, t TLS, serviceMethods []string) (*authz.StaticInter
 	if err := checkAuthzRules(p, t); err != nil {
 		return nil, fmt.Errorf("grpcserver: WithAuthzPolicy: %w", err)
 	}
-	if err := checkServiceRules(p, t, serviceMethods); err != nil {
+	if err := checkServiceRules(p, serviceMethods); err != nil {
 		return nil, fmt.Errorf("grpcserver: WithAuthzPolicy: %w", err)
 	}
 	policy, err := authzJSON(p)
@@ -125,19 +127,22 @@ func checkAuthzRules(p AuthzPolicy, t TLS) error {
 }
 
 // checkServiceRules returns an error for an Allow rule that covers one of
-// serviceMethods and matches a call without a client certificate: its
-// Principals contain "", or it has no Principals and t accepts calls without
-// a certificate. Auth skips service methods, so such a rule lets anyone call
-// them.
-func checkServiceRules(p AuthzPolicy, t TLS, serviceMethods []string) error {
+// serviceMethods and does not name its callers: it has no Principals, or its
+// Principals contain "" or "*". Auth skips service methods, so the rule is
+// their only check.
+func checkServiceRules(p AuthzPolicy, serviceMethods []string) error {
 	for _, m := range serviceMethods {
 		for _, r := range p.Allow {
 			if !ruleCovers(r, m) {
 				continue
 			}
-			if slices.Contains(r.Principals, "") ||
-				(len(r.Principals) == 0 && t.ClientAuth != ClientCertRequire) {
+			switch {
+			case len(r.Principals) == 0:
+				return fmt.Errorf("rule %q must list the principals that may call service method %q", r.Name, m)
+			case slices.Contains(r.Principals, ""):
 				return fmt.Errorf("rule %q allows calls without a client certificate to service method %q", r.Name, m)
+			case slices.Contains(r.Principals, "*"):
+				return fmt.Errorf("rule %q allows any client certificate to call service method %q", r.Name, m)
 			}
 		}
 	}
