@@ -74,6 +74,15 @@ type testService struct {
 
 	attempts  atomic.Int32
 	emptyCall func(ctx context.Context, attempt int32) error
+	// outputCall serves StreamingOutputCall.
+	outputCall func(srv grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error
+}
+
+func (s *testService) StreamingOutputCall(_ *testgrpc.StreamingOutputCallRequest, srv grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
+	if s.outputCall == nil {
+		return nil
+	}
+	return s.outputCall(srv)
 }
 
 func (s *testService) EmptyCall(ctx context.Context, _ *testgrpc.Empty) (*testgrpc.Empty, error) {
@@ -108,11 +117,16 @@ func dial(t *testing.T, target string, cfg Config, opts ...Option) testgrpc.Test
 	return testgrpc.NewTestServiceClient(conn)
 }
 
-func call(c testgrpc.TestServiceClient, ctx context.Context) error {
+func call(ctx context.Context, c testgrpc.TestServiceClient) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	_, err := c.EmptyCall(ctx, &testgrpc.Empty{})
 	return err
+}
+
+// outputCall opens StreamingOutputCall and returns the stream.
+func outputCall(ctx context.Context, c testgrpc.TestServiceClient) (grpc.ServerStreamingClient[testgrpc.StreamingOutputCallResponse], error) {
+	return c.StreamingOutputCall(ctx, &testgrpc.StreamingOutputCallRequest{})
 }
 
 func TestDial_Retry(t *testing.T) {
@@ -155,7 +169,7 @@ func TestDial_Retry(t *testing.T) {
 			svc := &testService{emptyCall: tt.emptyCall}
 			c := dial(t, "passthrough:///"+startServer(t, svc), Config{}, tt.opts...)
 
-			err := call(c, t.Context())
+			err := call(t.Context(), c)
 			assert.Equal(t, tt.wantCode, status.Code(err))
 			assert.Equal(t, tt.wantAttempts, svc.attempts.Load())
 		})
@@ -269,7 +283,7 @@ func TestDial_TLS(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := dial(t, target, Config{TLS: tt.tls})
-			assert.Equal(t, tt.wantCode, status.Code(call(c, t.Context())))
+			assert.Equal(t, tt.wantCode, status.Code(call(t.Context(), c)))
 		})
 	}
 }
@@ -324,15 +338,15 @@ func TestDial_Discovery(t *testing.T) {
 	d.updates <- []*discovery.ServiceInstance{instance("a", startServer(t, a)), instance("b", startServer(t, b))}
 	c := dial(t, "discovery:///svc", Config{}, WithDiscovery(d), WithLogger(logging.New()))
 
-	require.NoError(t, call(c, t.Context()))
+	require.NoError(t, call(t.Context(), c))
 	require.Eventually(t, func() bool {
-		return call(c, t.Context()) == nil && a.attempts.Load() > 0 && b.attempts.Load() > 0
+		return call(t.Context(), c) == nil && a.attempts.Load() > 0 && b.attempts.Load() > 0
 	}, 5*time.Second, 10*time.Millisecond, "both instances are used")
 
 	t.Run("instance", func(t *testing.T) {
 		beforeA, beforeB := a.attempts.Load(), b.attempts.Load()
 		for range 10 {
-			require.NoError(t, call(c, discovery.ContextWithInstance(t.Context(), "b")))
+			require.NoError(t, call(discovery.ContextWithInstance(t.Context(), "b"), c))
 		}
 		assert.Equal(t, beforeA, a.attempts.Load())
 		assert.Equal(t, beforeB+10, b.attempts.Load())
@@ -341,7 +355,7 @@ func TestDial_Discovery(t *testing.T) {
 	t.Run("gone", func(t *testing.T) {
 		beforeA, beforeB := a.attempts.Load(), b.attempts.Load()
 		start := time.Now()
-		err := call(c, discovery.ContextWithInstance(t.Context(), "gone"))
+		err := call(discovery.ContextWithInstance(t.Context(), "gone"), c)
 		assert.Equal(t, codes.Unavailable, status.Code(err))
 		assert.Less(t, time.Since(start), 100*time.Millisecond)
 		assert.Equal(t, beforeA, a.attempts.Load())
@@ -356,7 +370,7 @@ func TestDial_Selector(t *testing.T) {
 	c := dial(t, "discovery:///svc", Config{}, WithDiscovery(d), WithSelector(discovery.InstanceID("a")))
 
 	for range 10 {
-		require.NoError(t, call(c, t.Context()))
+		require.NoError(t, call(t.Context(), c))
 	}
 	assert.EqualValues(t, 10, a.attempts.Load())
 	assert.Zero(t, b.attempts.Load())
@@ -368,7 +382,7 @@ func TestDial_EmptyInstances(t *testing.T) {
 	c := dial(t, "discovery:///svc", Config{}, WithDiscovery(d))
 
 	start := time.Now()
-	err := call(c, t.Context())
+	err := call(t.Context(), c)
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 	assert.Less(t, time.Since(start), time.Second)
 }
@@ -382,7 +396,7 @@ func TestDial_UserAgent(t *testing.T) {
 	}}
 	c := dial(t, "passthrough:///"+startServer(t, svc), Config{}, WithUserAgent("cases/26.02.0"))
 
-	require.NoError(t, call(c, t.Context()))
+	require.NoError(t, call(t.Context(), c))
 	agents, _ := got.Load().([]string)
 	require.Len(t, agents, 1)
 	assert.True(t, strings.HasPrefix(agents[0], "cases/26.02.0"), agents[0])
@@ -418,7 +432,7 @@ func TestDial_Egress(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := dial(t, "passthrough:///"+startServer(t, &testService{}), Config{}, tt.opts...)
 
-			err := call(c, t.Context())
+			err := call(t.Context(), c)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return
@@ -440,6 +454,6 @@ func TestDial_ServiceInterceptors(t *testing.T) {
 	c := dial(t, "passthrough:///"+startServer(t, &testService{}), Config{},
 		WithUnaryInterceptors(mk("first"), mk("second")))
 
-	require.NoError(t, call(c, t.Context()))
+	require.NoError(t, call(t.Context(), c))
 	assert.Equal(t, []string{"first", "second"}, order)
 }

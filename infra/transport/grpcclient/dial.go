@@ -90,7 +90,7 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	}
 	bo := backoff.DefaultConfig
 	bo.MaxDelay = 10 * time.Second
-	unary, stream := interceptors(&o)
+	unary, stream := interceptors(cfg, &o)
 
 	dialOpts = append(dialOpts,
 		grpc.WithDefaultServiceConfig(serviceConfig(o.retry)),
@@ -179,16 +179,21 @@ func closeProviderOnShutdown(conn *grpc.ClientConn, p certprovider.Provider) {
 	p.Close()
 }
 
-// interceptors returns the unary and stream chains, outermost first. The
-// interceptors of the service run last, in the order passed.
-func interceptors(o *options) ([]grpc.UnaryClientInterceptor, []grpc.StreamClientInterceptor) {
-	var (
-		unary  []grpc.UnaryClientInterceptor
-		stream []grpc.StreamClientInterceptor
-	)
-	unary = append(unary, o.unary...)
-	stream = append(stream, o.stream...)
-	return unary, stream
+// interceptors returns the unary and stream chains, outermost first: error
+// conversion, timeout (unary only), forwarded headers, static headers, then
+// the interceptors of the service in the order passed.
+func interceptors(cfg Config, o *options) ([]grpc.UnaryClientInterceptor, []grpc.StreamClientInterceptor) {
+	unary := []grpc.UnaryClientInterceptor{unaryErrors, unaryTimeout(cfg.Timeout)}
+	stream := []grpc.StreamClientInterceptor{streamErrors}
+	if len(o.forwarded) > 0 {
+		unary = append(unary, unaryForward(o.forwarded))
+		stream = append(stream, streamForward(o.forwarded))
+	}
+	if len(o.headers) > 0 {
+		unary = append(unary, unaryHeaders(o.headers))
+		stream = append(stream, streamHeaders(o.headers))
+	}
+	return append(unary, o.unary...), append(stream, o.stream...)
 }
 
 type retryPolicyJSON struct {

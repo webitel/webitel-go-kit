@@ -67,7 +67,7 @@ func (c Config) validate() error {
 // and retries on Unavailable.
 type RetryPolicy struct {
 	// MaxAttempts is the total number of attempts, the first one included;
-	// 1 turns retries off.
+	// 1 turns retries off. gRPC caps it at 5: a larger value is treated as 5.
 	MaxAttempts       int
 	InitialBackoff    time.Duration
 	MaxBackoff        time.Duration
