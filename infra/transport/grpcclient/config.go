@@ -75,8 +75,7 @@ func (c Config) validate() error {
 }
 
 type RetryPolicy struct {
-	// MaxAttempts is the total number of attempts, the first one included;
-	// 1 turns retries off.
+	// MaxAttempts counts the first attempt; 1 turns retries off, gRPC caps it at 5.
 	MaxAttempts       int
 	InitialBackoff    time.Duration
 	MaxBackoff        time.Duration

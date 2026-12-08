@@ -100,7 +100,7 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 
 	bo := backoff.DefaultConfig
 	bo.MaxDelay = 10 * time.Second
-	unary, stream := interceptors(&o)
+	unary, stream := interceptors(cfg, &o)
 
 	sc, err := serviceConfig(o.retry)
 	if err != nil {
@@ -261,16 +261,21 @@ func telemetry(egress bool) grpcotel.Options {
 	}
 }
 
-// interceptors returns the unary and stream chains, outermost first. The
-// interceptors of the service run last, in the order passed.
-func interceptors(o *options) ([]grpc.UnaryClientInterceptor, []grpc.StreamClientInterceptor) {
-	var (
-		unary  []grpc.UnaryClientInterceptor
-		stream []grpc.StreamClientInterceptor
-	)
-	unary = append(unary, o.unary...)
-	stream = append(stream, o.stream...)
-	return unary, stream
+func interceptors(cfg Config, o *options) ([]grpc.UnaryClientInterceptor, []grpc.StreamClientInterceptor) {
+	unary := []grpc.UnaryClientInterceptor{unaryErrors, unaryTimeout(cfg.Timeout)}
+	stream := []grpc.StreamClientInterceptor{streamErrors}
+
+	if len(o.forwarded) > 0 {
+		unary = append(unary, unaryForward(o.forwarded))
+		stream = append(stream, streamForward(o.forwarded))
+	}
+
+	if len(o.headers) > 0 {
+		unary = append(unary, unaryHeaders(o.headers))
+		stream = append(stream, streamHeaders(o.headers))
+	}
+
+	return append(unary, o.unary...), append(stream, o.stream...)
 }
 
 //nolint:tagliatelle // grpc service config keys are camelCase
