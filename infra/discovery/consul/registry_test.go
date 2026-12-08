@@ -566,21 +566,28 @@ func TestRegistry_GetWatcher_EmptyList(t *testing.T) {
 	})
 }
 
-func TestRegistry_GetService_EmptyCache(t *testing.T) {
-	registry := createTestRegistry(t)
-	var hits atomic.Int32
+func newHealthAgent(t *testing.T, body string, hits *atomic.Int32) *api.Client {
+	t.Helper()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/health/service/") {
 			hits.Add(1)
 		}
 		w.Header().Set("X-Consul-Index", "5")
-		_, _ = w.Write([]byte("[]"))
+		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
 
 	agent, err := api.NewClient(&api.Config{Address: srv.URL})
 	require.NoError(t, err)
-	registry.client.client = agent
+
+	return agent
+}
+
+func TestRegistry_GetService_EmptyResolved(t *testing.T) {
+	registry := createTestRegistry(t)
+	var hits atomic.Int32
+	registry.client.client = newHealthAgent(t, "[]", &hits)
 
 	set := &serviceSet{
 		serviceName: "test-service",
@@ -592,7 +599,46 @@ func TestRegistry_GetService_EmptyCache(t *testing.T) {
 	registry.registry["test-service"] = set
 	registry.lock.Unlock()
 
-	_, err = registry.GetService(context.Background(), "test-service")
-	assert.EqualError(t, err, "service test-service not resolved in registry")
+	_, err := registry.GetService(context.Background(), "test-service")
+	assert.EqualError(t, err, "service test-service has no instances")
+	assert.Equal(t, int32(0), hits.Load())
+}
+
+func TestRegistry_GetService_UnresolvedSet(t *testing.T) {
+	registry := createTestRegistry(t)
+	var hits atomic.Int32
+	registry.client.client = newHealthAgent(t, `[{"Service":{"ID":"a","Service":"test-service"}}]`, &hits)
+
+	set := &serviceSet{
+		serviceName: "test-service",
+		services:    new(atomic.Value),
+	}
+
+	registry.lock.Lock()
+	registry.registry["test-service"] = set
+	registry.lock.Unlock()
+
+	got, err := registry.GetService(context.Background(), "test-service")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
 	assert.Equal(t, int32(1), hits.Load())
+}
+
+func TestRegistry_GetWatcher_NoInstancesFirstNext(t *testing.T) {
+	registry := createTestRegistry(t)
+	var hits atomic.Int32
+	registry.client.client = newHealthAgent(t, "[]", &hits)
+	registry.timeout = 0
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	w, err := registry.GetWatcher(ctx, "test-service")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = w.Stop() })
+
+	got, err := w.Next()
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Contains(t, registry.ListServices(), "test-service")
 }

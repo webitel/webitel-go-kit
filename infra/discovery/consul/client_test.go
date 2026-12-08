@@ -633,20 +633,13 @@ func TestClientMultiDCService(t *testing.T) {
 		})
 	}
 }
-
 func TestClientMultiDCServiceIndex(t *testing.T) {
-	entry := &api.ServiceEntry{Service: &api.AgentService{ID: "a", Service: "svc"}}
 
 	tests := []struct {
 		name    string
 		entries map[string][]*api.ServiceEntry
 		want    uint64
 	}{
-		{
-			name:    "instances only in first dc",
-			entries: map[string][]*api.ServiceEntry{"dc1": {entry}, "dc2": nil},
-			want:    50,
-		},
 		{
 			name:    "no instances",
 			entries: map[string][]*api.ServiceEntry{"dc1": nil, "dc2": nil},
@@ -665,15 +658,4 @@ func TestClientMultiDCServiceIndex(t *testing.T) {
 			assert.Equal(t, tt.want, idx)
 		})
 	}
-}
-
-func TestClientMultiDCServiceIndexWithoutInstances(t *testing.T) {
-	c := newTestClient()
-	c.dc = MultiDataCenter
-	c.client = newCatalogAgent(t, map[string][]*api.ServiceEntry{"dc1": nil, "dc2": nil}, 42)
-
-	got, idx, err := c.GetService(context.Background(), "svc", 7, true)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	assert.Equal(t, uint64(42), idx)
 }

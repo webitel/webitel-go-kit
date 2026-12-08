@@ -195,34 +195,21 @@ func (r *Registry) GetService(ctx context.Context, serviceName string) ([]*disco
 	r.lock.RLock()         //+[R] lock
 	defer r.lock.RUnlock() //-[R] lock
 
-	var (
-		getRemote = func() []*discovery.ServiceInstance {
-			services, _, err := r.client.GetService(ctx, serviceName, 0, true)
-			if err == nil && len(services) > 0 {
-				return services
+	if set := r.registry[serviceName]; set != nil {
+		if ss, ok := set.services.Load().([]*discovery.ServiceInstance); ok {
+			if len(ss) == 0 {
+				return nil, fmt.Errorf("service %s has no instances", serviceName)
 			}
-
-			return nil
+			return ss, nil
 		}
-		set = r.registry[serviceName]
-	)
-
-	if set == nil {
-		if s := getRemote(); len(s) > 0 {
-			return s, nil
-		}
-		return nil, fmt.Errorf("service %s not resolved in registry", serviceName)
 	}
 
-	ss, _ := set.services.Load().([]*discovery.ServiceInstance)
-	if len(ss) == 0 {
-		if s := getRemote(); len(s) > 0 {
-			return s, nil
-		}
-		return nil, fmt.Errorf("service %s not resolved in registry", serviceName)
+	services, _, err := r.client.GetService(ctx, serviceName, 0, true)
+	if err == nil && len(services) > 0 {
+		return services, nil
 	}
 
-	return ss, nil
+	return nil, fmt.Errorf("service %s not resolved in registry", serviceName)
 }
 
 // GetWatcher returns a Watcher for the given service name.
@@ -342,9 +329,7 @@ func (r *Registry) resolve(ctx context.Context, ss *serviceSet) error {
 	if err != nil {
 		return err
 	}
-	if len(services) > 0 {
-		ss.broadcast(services)
-	}
+	ss.broadcast(services)
 
 	go r.watchServiceChange(ss, idx, listServices, services)
 
