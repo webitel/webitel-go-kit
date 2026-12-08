@@ -120,8 +120,9 @@ for {
 
 ### 3. Select Instances
 
-A `Selector` narrows the instances a call may go to. Selectors return a new
-slice and never modify their input.
+A `Selector` narrows the instances a call may go to. A selector never modifies
+its input and may return it, so do not modify the result in place. A selector
+passed to `ContextWithSelector`, `Match`, `All` or `Prefer` must not be nil.
 
 ```go
 selector := discovery.All(
