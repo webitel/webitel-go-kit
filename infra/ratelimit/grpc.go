@@ -7,6 +7,9 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	"github.com/webitel/webitel-go-kit/pkg/errors"
 )
 
 // // GrpcAddress [Value]
@@ -87,6 +90,21 @@ func GrpcUnaryServerInterceptor(front Handler) grpc.UnaryServerInterceptor {
 	}
 }
 
+// forbiddenError gives [ErrForbidden] a GRPCStatus, which pkg/errors errors lack.
+type forbiddenError struct{}
+
+func (forbiddenError) Error() string {
+	return ErrForbidden.Error()
+}
+
+func (forbiddenError) Unwrap() error {
+	return ErrForbidden
+}
+
+func (forbiddenError) GRPCStatus() *status.Status {
+	return errors.Status(errors.Code(ErrForbidden), errors.ID(ErrForbidden), ErrForbidden.Error())
+}
+
 func GrpcResponse(ctx context.Context, res *Status) (context.Context, error) {
 
 	if res == nil {
@@ -102,7 +120,7 @@ func GrpcResponse(ctx context.Context, res *Status) (context.Context, error) {
 			return ctx, nil
 		}
 		// -[DENIED] for ALL !
-		return ctx, ErrForbidden
+		return ctx, forbiddenError{}
 	}
 
 	head := make([]string, 0, (4 * 2)) // kv.. == 2
