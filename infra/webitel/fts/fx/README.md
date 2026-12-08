@@ -11,7 +11,11 @@ for fts and logger registers it once for both interfaces:
 
 ```go
 import (
+    "go.uber.org/fx"
+
+    "github.com/webitel/webitel-go-kit/infra/webitel/fts"
     ftsfx "github.com/webitel/webitel-go-kit/infra/webitel/fts/fx"
+    "github.com/webitel/webitel-go-kit/infra/webitel/logger"
     loggerfx "github.com/webitel/webitel-go-kit/infra/webitel/logger/fx"
 )
 
@@ -27,8 +31,17 @@ fx.New(
 or any value with `Publish(ctx, exchange, routingKey, body, headers)`. A service
 that needs only fts annotates it with `fx.As(new(fts.Publisher))`.
 
-Without `fts.Publisher` in the graph the application does not start: `fx.New`
-fails with the missing type.
+A service that also needs the concrete publisher in the graph, for example to
+close it on stop, keeps it with `fx.Self()`:
+
+```go
+fx.Provide(fx.Annotate(newRabbitPublisher, fx.As(fx.Self(), new(fts.Publisher), new(logger.Publisher))))
+```
+
+The module never closes the publisher; the service closes it.
+
+Without `fts.Publisher` in the graph the application fails to start, and the
+error names the missing type.
 
 ## Tests
 

@@ -9,7 +9,12 @@ The module does not own the publisher and does not close it: the service puts
 its publisher into the graph as `logger.Publisher`.
 
 ```go
-import loggerfx "github.com/webitel/webitel-go-kit/infra/webitel/logger/fx"
+import (
+    "go.uber.org/fx"
+
+    "github.com/webitel/webitel-go-kit/infra/webitel/logger"
+    loggerfx "github.com/webitel/webitel-go-kit/infra/webitel/logger/fx"
+)
 
 fx.New(
     fx.Provide(fx.Annotate(newRabbitPublisher, fx.As(new(logger.Publisher)))),
@@ -25,8 +30,8 @@ interfaces in `fx.As`; see the example in the README of
 The client is created with `logger.New(p)` and no options; a service that
 needs options calls `logger.New` itself instead of using the module.
 
-Without `logger.Publisher` in the graph the application does not start: `fx.New`
-fails with the missing type.
+Without `logger.Publisher` in the graph the application fails to start, and the
+error names the missing type.
 
 ## Tests
 
