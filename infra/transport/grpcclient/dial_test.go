@@ -3,6 +3,7 @@ package grpcclient
 import (
 	"context"
 	"crypto/tls"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -72,7 +73,9 @@ func TestServiceConfig(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, serviceConfig(tt.p))
+			got, err := serviceConfig(tt.p)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -278,6 +281,41 @@ func TestDial_Validation(t *testing.T) {
 			target:  "passthrough:///x",
 			opts:    []Option{WithRetry(RetryPolicy{MaxAttempts: -1})},
 			wantErr: "retry max attempts must not be negative",
+		},
+		{
+			name:    "negative initial backoff",
+			target:  "passthrough:///x",
+			opts:    []Option{WithRetry(RetryPolicy{InitialBackoff: -time.Second})},
+			wantErr: "retry backoffs must not be negative",
+		},
+		{
+			name:    "negative max backoff",
+			target:  "passthrough:///x",
+			opts:    []Option{WithRetry(RetryPolicy{MaxBackoff: -time.Second})},
+			wantErr: "retry backoffs must not be negative",
+		},
+		{
+			name:    "negative multiplier",
+			target:  "passthrough:///x",
+			opts:    []Option{WithRetry(RetryPolicy{BackoffMultiplier: -1})},
+			wantErr: "retry backoff multiplier must be finite and not negative",
+		},
+		{
+			name:    "infinite multiplier",
+			target:  "passthrough:///x",
+			opts:    []Option{WithRetry(RetryPolicy{BackoffMultiplier: math.Inf(1)})},
+			wantErr: "retry backoff multiplier must be finite and not negative",
+		},
+		{
+			name:    "nan multiplier",
+			target:  "passthrough:///x",
+			opts:    []Option{WithRetry(RetryPolicy{BackoffMultiplier: math.NaN()})},
+			wantErr: "retry backoff multiplier must be finite and not negative",
+		},
+		{
+			name:    "upper case discovery without discovery",
+			target:  "Discovery:///svc",
+			wantErr: "discovery target needs WithDiscovery",
 		},
 	}
 	for _, tt := range tests {

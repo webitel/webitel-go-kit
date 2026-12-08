@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -54,7 +54,7 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	}
 	cfg = cfg.withDefaults()
 
-	isDiscovery := strings.HasPrefix(target, resolver.Scheme+":")
+	isDiscovery := targetScheme(target) == resolver.Scheme
 	if err := validate(cfg, &o, isDiscovery); err != nil {
 		return nil, err
 	}
@@ -101,8 +101,13 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	bo.MaxDelay = 10 * time.Second
 	unary, stream := interceptors(cfg, &o)
 
+	sc, err := serviceConfig(o.retry)
+	if err != nil {
+		closeProvider(provider)
+		return nil, err
+	}
 	dialOpts = append(dialOpts,
-		grpc.WithDefaultServiceConfig(serviceConfig(o.retry)),
+		grpc.WithDefaultServiceConfig(sc),
 		grpc.WithDisableServiceConfig(),
 		// A zero MinConnectTimeout would mean a zero connection timeout.
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: bo, MinConnectTimeout: 20 * time.Second}),
@@ -153,7 +158,22 @@ func validate(cfg Config, o *options, isDiscovery bool) error {
 	if o.retry.MaxAttempts < 0 {
 		return errors.New("grpcclient: retry max attempts must not be negative")
 	}
+	if o.retry.InitialBackoff < 0 || o.retry.MaxBackoff < 0 {
+		return errors.New("grpcclient: retry backoffs must not be negative")
+	}
+	if m := o.retry.BackoffMultiplier; m < 0 || math.IsNaN(m) || math.IsInf(m, 0) {
+		return errors.New("grpcclient: retry backoff multiplier must be finite and not negative")
+	}
 	return cfg.validate()
+}
+
+// targetScheme returns the scheme of target as gRPC parses it, lowercased.
+func targetScheme(target string) string {
+	u, err := url.Parse(target)
+	if err != nil {
+		return ""
+	}
+	return u.Scheme
 }
 
 // egressTarget returns target for a connection with an egress policy. A dns or
@@ -278,7 +298,7 @@ type serviceConfigJSON struct {
 // serviceConfig returns the service config JSON with the balancer and, unless
 // p allows one attempt only, the retry policy of every method. Importing the
 // balancer package registers it.
-func serviceConfig(p RetryPolicy) string {
+func serviceConfig(p RetryPolicy) (string, error) {
 	if p.MaxAttempts == 0 {
 		p.MaxAttempts = defaultMaxAttempts
 	}
@@ -313,9 +333,9 @@ func serviceConfig(p RetryPolicy) string {
 	}
 	b, err := json.Marshal(sc)
 	if err != nil {
-		panic(fmt.Sprintf("grpcclient: marshal service config: %v", err))
+		return "", fmt.Errorf("grpcclient: marshal service config: %w", err)
 	}
-	return string(b)
+	return string(b), nil
 }
 
 func seconds(d time.Duration) string {
