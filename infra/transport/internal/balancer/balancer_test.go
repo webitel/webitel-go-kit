@@ -96,6 +96,14 @@ func pick(t *testing.T, ctx context.Context, p balancer.Picker) (string, error) 
 	return got[0], nil
 }
 
+func noSelector(ctx context.Context) context.Context { return ctx }
+
+func withInstance(id string) func(context.Context) context.Context {
+	return func(ctx context.Context) context.Context {
+		return discovery.ContextWithInstance(ctx, id)
+	}
+}
+
 func TestPicker_RoundRobin(t *testing.T) {
 	p := newPicker(childStates(
 		testChild{id: "a", state: connectivity.Ready},
@@ -105,7 +113,7 @@ func TestPicker_RoundRobin(t *testing.T) {
 
 	counts := make(map[string]int)
 	for range 6 {
-		id, err := pick(t, context.Background(), p)
+		id, err := pick(t, t.Context(), p)
 		require.NoError(t, err)
 		counts[id]++
 	}
@@ -148,7 +156,7 @@ func TestPicker_Sticky(t *testing.T) {
 				testChild{id: "b", state: tt.state, err: tt.childErr, exitIdle: &exitIdle},
 				testChild{id: "c", state: connectivity.Ready},
 			), nil)
-			ctx := discovery.ContextWithInstance(context.Background(), tt.id)
+			ctx := discovery.ContextWithInstance(t.Context(), tt.id)
 
 			for range 3 {
 				got, err := pick(t, ctx, p)
@@ -180,16 +188,17 @@ func TestPicker_StickyWithPrefer(t *testing.T) {
 
 	tests := []struct {
 		name string
-		ctx  context.Context
+		ctx  func(context.Context) context.Context
 		want string
 	}{
-		{name: "no context selector", ctx: context.Background(), want: "a"},
-		{name: "context instance", ctx: discovery.ContextWithInstance(context.Background(), "b"), want: "b"},
+		{name: "no context selector", ctx: noSelector, want: "a"},
+		{name: "context instance", ctx: withInstance("b"), want: "b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			ctx := tt.ctx(t.Context())
 			for range 4 {
-				got, err := pick(t, tt.ctx, p)
+				got, err := pick(t, ctx, p)
 				require.NoError(t, err)
 				assert.Equal(t, tt.want, got)
 			}
@@ -204,7 +213,7 @@ func TestPicker_PreferFallsBack(t *testing.T) {
 	), discovery.Prefer(discovery.Metadata("dc", "dc1")))
 
 	for range 4 {
-		got, err := pick(t, context.Background(), p)
+		got, err := pick(t, t.Context(), p)
 		require.NoError(t, err)
 		assert.Equal(t, "b", got)
 	}
@@ -213,7 +222,7 @@ func TestPicker_PreferFallsBack(t *testing.T) {
 func TestPicker_NoChildren(t *testing.T) {
 	p := newPicker(nil, nil)
 
-	_, err := pick(t, context.Background(), p)
+	_, err := pick(t, t.Context(), p)
 	require.EqualError(t, err, "no instances")
 	_, isStatus := status.FromError(err)
 	assert.False(t, isStatus, "a status error drops wait-for-ready calls")
@@ -227,20 +236,23 @@ func TestPicker_WithoutInstances(t *testing.T) {
 
 	tests := []struct {
 		name string
-		ctx  context.Context
+		ctx  func(context.Context) context.Context
 	}{
-		{name: "no context selector", ctx: context.Background()},
-		{name: "context instance is ignored", ctx: discovery.ContextWithInstance(context.Background(), "a")},
+		{name: "no context selector", ctx: noSelector},
+		{name: "context instance is ignored", ctx: withInstance("a")},
 		{
 			name: "context selector is ignored",
-			ctx:  discovery.ContextWithSelector(context.Background(), discovery.Metadata("dc", "dc1")),
+			ctx: func(ctx context.Context) context.Context {
+				return discovery.ContextWithSelector(ctx, discovery.Metadata("dc", "dc1"))
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			ctx := tt.ctx(t.Context())
 			counts := make(map[string]int)
 			for range 4 {
-				id, err := pick(t, tt.ctx, p)
+				id, err := pick(t, ctx, p)
 				require.NoError(t, err)
 				counts[id]++
 			}
@@ -298,7 +310,7 @@ func dial(t *testing.T, target string, r resolver.Builder) unaryCaller {
 func waitReady(t *testing.T, call unaryCaller, ids ...string) {
 	t.Helper()
 	for _, id := range ids {
-		require.Equal(t, id, call(discovery.ContextWithInstance(context.Background(), id)))
+		require.Equal(t, id, call(discovery.ContextWithInstance(t.Context(), id)))
 	}
 }
 
@@ -316,14 +328,14 @@ func TestBalancer_EndToEnd(t *testing.T) {
 	call := dial(t, r.Scheme()+":///test", r)
 	waitReady(t, call, "s1", "s2")
 
-	prev := call(context.Background())
+	prev := call(t.Context())
 	for range 4 {
-		got := call(context.Background())
+		got := call(t.Context())
 		assert.NotEqual(t, prev, got, "consecutive calls go to the same instance")
 		prev = got
 	}
 
-	ctx := discovery.ContextWithInstance(context.Background(), "s2")
+	ctx := discovery.ContextWithInstance(t.Context(), "s2")
 	for range 4 {
 		assert.Equal(t, "s2", call(ctx))
 	}
@@ -380,6 +392,6 @@ func TestBalancer_ResolverSelector(t *testing.T) {
 	waitReady(t, call, "s1", "s2")
 
 	for range 4 {
-		assert.Equal(t, "s1", call(context.Background()))
+		assert.Equal(t, "s1", call(t.Context()))
 	}
 }

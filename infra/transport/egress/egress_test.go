@@ -1,7 +1,6 @@
 package egress
 
 import (
-	"context"
 	"net"
 	"net/netip"
 	"testing"
@@ -70,7 +69,7 @@ func TestPolicyControl(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.policy.Control(context.Background(), "tcp", tt.address, nil)
+			err := tt.policy.Control(t.Context(), "tcp", tt.address, nil)
 			if tt.allowed {
 				require.NoError(t, err)
 				return

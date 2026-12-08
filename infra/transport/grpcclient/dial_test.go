@@ -2,6 +2,7 @@ package grpcclient
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"net/netip"
 	"net/url"
@@ -16,10 +17,12 @@ import (
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	testgrpc "google.golang.org/grpc/interop/grpc_testing"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/resolver/manual"
+	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
@@ -312,6 +315,7 @@ func TestDial_TLS(t *testing.T) {
 		opts     []Option
 		tls      TLS
 		wantCode codes.Code
+		wantMsg  string
 	}{
 		{
 			name:     "mutual tls",
@@ -322,6 +326,7 @@ func TestDial_TLS(t *testing.T) {
 			name:     "server name is the address",
 			tls:      TLS{Enabled: true, CA: caFile, Cert: certFile, Key: keyFile},
 			wantCode: codes.Unavailable,
+			wantMsg:  "x509: cannot validate certificate for 127.0.0.1",
 		},
 		{
 			name:     "server name is the discovery service name",
@@ -329,11 +334,6 @@ func TestDial_TLS(t *testing.T) {
 			opts:     []Option{WithDiscovery(d)},
 			tls:      TLS{Enabled: true, CA: caFile, Cert: certFile, Key: keyFile},
 			wantCode: codes.OK,
-		},
-		{
-			name:     "no client certificate",
-			tls:      TLS{Enabled: true, CA: caFile, ServerName: "storage"},
-			wantCode: codes.Unavailable,
 		},
 	}
 	for _, tt := range tests {
@@ -343,8 +343,62 @@ func TestDial_TLS(t *testing.T) {
 				tgt = tt.target
 			}
 			c := dial(t, tgt, Config{TLS: tt.tls}, tt.opts...)
-			assert.Equal(t, tt.wantCode, status.Code(call(t.Context(), c)))
+			err := call(t.Context(), c)
+			assert.Equal(t, tt.wantCode, status.Code(err))
+			assert.Contains(t, status.Convert(err).Message(), tt.wantMsg)
 		})
+	}
+}
+
+// handshakeRecorder keeps the first failed server handshake error.
+type handshakeRecorder struct {
+	credentials.TransportCredentials
+
+	errs chan error
+}
+
+func (c handshakeRecorder) ServerHandshake(conn net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	nc, info, err := c.TransportCredentials.ServerHandshake(conn)
+	if err != nil {
+		select {
+		case c.errs <- err:
+		default:
+		}
+	}
+	return nc, info, err
+}
+
+func TestDial_TLSWithoutClientCert(t *testing.T) {
+	ca := tlstest.NewCA(t)
+	caFile, certFile, keyFile := ca.Write(t, t.TempDir(), "storage")
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	require.NoError(t, err)
+
+	creds := handshakeRecorder{
+		TransportCredentials: credentials.NewTLS(&tls.Config{
+			Certificates: []tls.Certificate{cert},
+			ClientCAs:    ca.Pool(),
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			MinVersion:   tls.VersionTLS12,
+		}),
+		errs: make(chan error, 1),
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	s := grpc.NewServer(grpc.Creds(creds))
+	testgrpc.RegisterTestServiceServer(s, &testService{})
+	go func() { _ = s.Serve(lis) }()
+	t.Cleanup(s.Stop)
+
+	c := dial(t, "passthrough:///"+lis.Addr().String(),
+		Config{TLS: TLS{Enabled: true, CA: caFile, ServerName: "storage"}})
+
+	assert.Equal(t, codes.Unavailable, status.Code(call(t.Context(), c)))
+	select {
+	case err := <-creds.errs:
+		assert.ErrorContains(t, err, "client didn't provide a certificate")
+	case <-time.After(5 * time.Second):
+		t.Fatal("no server handshake error")
 	}
 }
 
@@ -470,6 +524,43 @@ func TestDial_UserAgent(t *testing.T) {
 	assert.True(t, strings.HasPrefix(agents[0], "cases/26.02.0"), agents[0])
 }
 
+// attemptCounter is a stats handler that counts call attempts.
+type attemptCounter struct {
+	n atomic.Int32
+}
+
+func (c *attemptCounter) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context {
+	return ctx
+}
+
+func (c *attemptCounter) HandleRPC(_ context.Context, s stats.RPCStats) {
+	if _, ok := s.(*stats.Begin); ok {
+		c.n.Add(1)
+	}
+}
+
+func (c *attemptCounter) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context {
+	return ctx
+}
+
+func (c *attemptCounter) HandleConn(context.Context, stats.ConnStats) {}
+
+// egressCall makes one EmptyCall to a loopback server through a connection
+// with opts and returns the client attempts, the server calls and the error.
+func egressCall(t *testing.T, opts []Option, callOpts ...grpc.CallOption) (attempts, served int32, err error) {
+	t.Helper()
+
+	svc := &testService{}
+	var counter attemptCounter
+	opts = append(opts, WithDialOptions(grpc.WithStatsHandler(&counter)))
+	c := dial(t, "passthrough:///"+startServer(t, svc), Config{}, opts...)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err = c.EmptyCall(ctx, &testgrpc.Empty{}, callOpts...)
+	return counter.n.Load(), svc.attempts.Load(), err
+}
+
 func TestDial_Egress(t *testing.T) {
 	plainDialer := grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
 		var d net.Dialer
@@ -477,53 +568,47 @@ func TestDial_Egress(t *testing.T) {
 	})
 
 	tests := []struct {
-		name       string
-		opts       []Option
-		callOpts   []grpc.CallOption
-		wantDenied bool
+		name     string
+		opts     []Option
+		callOpts []grpc.CallOption
 	}{
 		{
-			name:       "loopback denied",
-			opts:       []Option{WithEgressPolicy(egress.Policy{})},
-			wantDenied: true,
+			name: "loopback denied",
+			opts: []Option{WithEgressPolicy(egress.Policy{})},
 		},
 		{
-			name:       "denied with wait for ready",
-			opts:       []Option{WithEgressPolicy(egress.Policy{})},
-			callOpts:   []grpc.CallOption{grpc.WaitForReady(true)},
-			wantDenied: true,
+			name:     "denied with wait for ready",
+			opts:     []Option{WithEgressPolicy(egress.Policy{})},
+			callOpts: []grpc.CallOption{grpc.WaitForReady(true)},
 		},
 		{
-			name:       "after custom dialer",
-			opts:       []Option{WithEgressPolicy(egress.Policy{}), WithDialOptions(plainDialer)},
-			wantDenied: true,
-		},
-		{
-			name: "allowed prefix",
-			opts: []Option{WithEgressPolicy(egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}})},
+			name: "after custom dialer",
+			opts: []Option{WithEgressPolicy(egress.Policy{}), WithDialOptions(plainDialer)},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := &testService{}
-			c := dial(t, "passthrough:///"+startServer(t, svc), Config{}, tt.opts...)
-
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
 			start := time.Now()
-			_, err := c.EmptyCall(ctx, &testgrpc.Empty{}, tt.callOpts...)
-			if !tt.wantDenied {
-				require.NoError(t, err)
-				return
-			}
+			attempts, served, err := egressCall(t, tt.opts, tt.callOpts...)
+
 			require.ErrorIs(t, err, egress.ErrDenied)
 			assert.Equal(t, codes.Unavailable, errors.Code(err))
 			assert.Contains(t, err.Error(), "egress: address not allowed")
-			// The default policy retries Unavailable after 100ms at the most.
-			assert.Less(t, time.Since(start), 100*time.Millisecond, "the call is retried or waits")
-			assert.Zero(t, svc.attempts.Load())
+			assert.EqualValues(t, 1, attempts, "the call is retried")
+			assert.Zero(t, served)
+			// The call deadline is 5s: a wait-for-ready call that waits ends there.
+			assert.Less(t, time.Since(start), time.Second, "the call waits")
 		})
 	}
+}
+
+func TestDial_EgressAllowed(t *testing.T) {
+	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+
+	attempts, served, err := egressCall(t, []Option{WithEgressPolicy(allow)})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, attempts)
+	assert.EqualValues(t, 1, served)
 }
 
 func TestDial_ServiceInterceptors(t *testing.T) {

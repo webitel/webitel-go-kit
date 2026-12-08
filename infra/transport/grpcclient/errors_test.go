@@ -96,53 +96,43 @@ func TestErrorsInterceptor(t *testing.T) {
 	}
 }
 
-func TestErrorsInterceptor_Stream(t *testing.T) {
-	tests := []struct {
-		name     string
-		outputs  int
-		end      error
-		wantCode codes.Code
-		wantEOF  bool
-	}{
-		{name: "eof is kept", outputs: 2, wantEOF: true},
-		{
-			name:    "error",
-			outputs: 2,
-			end: status.Error(codes.PermissionDenied,
-				`{"id":"storage.file.forbidden","detail":"no access","code":403,"status":"Forbidden"}`),
-			wantCode: codes.PermissionDenied,
+// streamEnd serves two messages on StreamingOutputCall, then ends the stream
+// with end, and returns the error of the Recv after the messages.
+func streamEnd(t *testing.T, end error) error {
+	t.Helper()
+
+	c := dial(t, "passthrough:///"+startServer(t, &testService{
+		outputCall: func(srv grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
+			for range 2 {
+				if err := srv.Send(&testgrpc.StreamingOutputCallResponse{}); err != nil {
+					return err
+				}
+			}
+			return end
 		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := dial(t, "passthrough:///"+startServer(t, &testService{
-				outputCall: func(srv grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
-					for range tt.outputs {
-						if err := srv.Send(&testgrpc.StreamingOutputCallResponse{}); err != nil {
-							return err
-						}
-					}
-					return tt.end
-				},
-			}), Config{})
+	}), Config{})
 
-			s, err := outputCall(t.Context(), c)
-			require.NoError(t, err)
-			for range tt.outputs {
-				_, err = s.Recv()
-				require.NoError(t, err)
-			}
-
-			_, err = s.Recv()
-			if tt.wantEOF {
-				require.Equal(t, io.EOF, err)
-				return
-			}
-			assert.Equal(t, tt.wantCode, errors.Code(err))
-			assert.Equal(t, "storage.file.forbidden", errors.ID(err))
-			assert.Equal(t, "no access", err.Error())
-		})
+	s, err := outputCall(t.Context(), c)
+	require.NoError(t, err)
+	for range 2 {
+		_, err = s.Recv()
+		require.NoError(t, err)
 	}
+	_, err = s.Recv()
+	return err
+}
+
+func TestErrorsInterceptor_StreamEOF(t *testing.T) {
+	require.Equal(t, io.EOF, streamEnd(t, nil))
+}
+
+func TestErrorsInterceptor_StreamError(t *testing.T) {
+	err := streamEnd(t, status.Error(codes.PermissionDenied,
+		`{"id":"storage.file.forbidden","detail":"no access","code":403,"status":"Forbidden"}`))
+
+	assert.Equal(t, codes.PermissionDenied, errors.Code(err))
+	assert.Equal(t, "storage.file.forbidden", errors.ID(err))
+	assert.Equal(t, "no access", err.Error())
 }
 
 func TestErrorsInterceptor_Convert(t *testing.T) {
