@@ -342,7 +342,8 @@ func TestServer_StopHandlerIgnoresContext(t *testing.T) {
 	err := s.Stop(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Less(t, time.Since(start), time.Second)
-	require.True(t, hasRecord(rec, logging.LevelError, "handlers"))
+	require.True(t, hasRecord(rec, logging.LevelWarn, "graceful stop timed out; forcing stop"))
+	require.True(t, hasRecord(rec, logging.LevelError, "handlers still running after forced stop"))
 
 	close(release)
 	<-callDone
@@ -350,6 +351,68 @@ func TestServer_StopHandlerIgnoresContext(t *testing.T) {
 	case <-s.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("Done is open after the handler returned")
+	}
+	require.NoError(t, s.Stop(t.Context()))
+}
+
+func TestServer_StopCanceledContext(t *testing.T) {
+	rec := logtest.NewRecorder()
+	s, _ := startServer(t, &testService{}, Config{}, recorderLogger(rec))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, s.Stop(ctx), context.Canceled)
+	require.True(t, hasRecord(rec, logging.LevelWarn, "stop canceled before graceful stop finished; forcing stop"))
+	require.False(t, hasRecord(rec, logging.LevelError, "handlers still running"))
+
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Done is open after the forced stop")
+	}
+	require.NoError(t, s.Stop(t.Context()))
+}
+
+func TestServer_StopContextEndsDuringDrain(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	svc := &testService{
+		unaryCall: func(context.Context, *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
+			close(started)
+			<-release
+			return &testgrpc.SimpleResponse{}, nil
+		},
+	}
+	rec := logtest.NewRecorder()
+	s, conn := startServer(t, svc, Config{ShutdownTimeout: time.Minute}, recorderLogger(rec))
+
+	callDone := make(chan struct{})
+	go func() {
+		defer close(callDone)
+		_, _ = testgrpc.NewTestServiceClient(conn).UnaryCall(context.Background(), &testgrpc.SimpleRequest{})
+	}()
+	<-started
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	require.ErrorIs(t, s.Stop(ctx), context.DeadlineExceeded)
+	require.Less(t, time.Since(start), time.Second)
+	require.True(t, hasRecord(rec, logging.LevelWarn, "stop canceled before graceful stop finished; forcing stop"))
+	require.False(t, hasRecord(rec, logging.LevelError, "handlers still running"))
+
+	// The handler still runs, so a later Stop waits for it within its own ctx.
+	ctx2, cancel2 := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel2()
+	require.ErrorIs(t, s.Stop(ctx2), context.DeadlineExceeded)
+
+	close(release)
+	<-callDone
+	require.NoError(t, s.Stop(t.Context()))
+	select {
+	case <-s.Done():
+	default:
+		t.Fatal("Done is open after Stop")
 	}
 }
 

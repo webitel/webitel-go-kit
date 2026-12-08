@@ -69,7 +69,9 @@ func run(ctx context.Context, cfg grpcserver.Config, log *logging.Logger,
 
 `New` validates the config and reads the TLS files but opens no listener.
 Register services before `Start`. `Stop` drains calls and forces a stop after
-`ShutdownTimeout`; it is safe to call twice.
+`ShutdownTimeout`; the forced stop waits for handlers to return, so pass a ctx
+with a timeout. When the ctx ends first, `Stop` returns its error and the forced
+stop goes on in the background. It is safe to call twice.
 
 ### Config
 

@@ -14,7 +14,11 @@
 //	if err := srv.Start(ctx); err != nil {
 //		return err
 //	}
-//	defer srv.Stop(context.Background())
+//	defer func() {
+//		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+//		defer cancel()
+//		_ = srv.Stop(ctx)
+//	}()
 //
 // [New] requires [WithAuth] or [WithoutAuth]. [Server.Endpoint] returns the
 // URL to register in service discovery.

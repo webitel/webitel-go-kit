@@ -72,7 +72,7 @@ type Server struct {
 	serveErr error         // written before done is closed
 
 	stopDone chan struct{} // closed when the first Stop returns
-	stopErr  error         // written before stopDone is closed
+	stopErr  error         // result of the first Stop; written before stopDone is closed
 }
 
 // New validates cfg and loads the TLS files; it opens no listener.
@@ -372,9 +372,11 @@ func (s *Server) Err() error {
 	}
 }
 
-// Stop drains in-flight calls with GracefulStop, bounded by ctx and
-// ShutdownTimeout, then forces Stop. It is safe to call more than once: later
-// calls wait for the first one and return its result.
+// Stop drains in-flight calls with GracefulStop for up to ShutdownTimeout,
+// then forces Stop, which waits for the handlers to return; ctx bounds the
+// whole wait. When ctx ends first, Stop returns its error and the forced stop
+// goes on in the background. It is safe to call more than once: a later call
+// waits, within its own ctx, until the server has stopped.
 func (s *Server) Stop(ctx context.Context) error {
 	s.mu.Lock()
 	first, started := !s.stopping, s.started
@@ -382,12 +384,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	s.mu.Unlock()
 
 	if !first {
-		select {
-		case <-s.stopDone:
-			return s.stopErr
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		return s.waitStopped(ctx)
 	}
 
 	defer close(s.stopDone)
@@ -398,6 +395,25 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 	s.stopErr = s.stop(ctx)
 	return s.stopErr
+}
+
+// waitStopped waits for the first Stop to return and, if its ctx ended
+// before the server stopped, for the server to stop.
+func (s *Server) waitStopped(ctx context.Context) error {
+	select {
+	case <-s.stopDone:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if s.stopErr == nil {
+		return nil
+	}
+	select {
+	case <-s.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Server) stop(ctx context.Context) error {
@@ -414,9 +430,14 @@ func (s *Server) stop(ctx context.Context) error {
 		<-s.done
 		return nil
 	case <-ctx.Done():
+		s.log.WarnCtx(ctx, "stop canceled before graceful stop finished; forcing stop", logging.Err(ctx.Err()))
+		go s.srv.Stop()
+		return ctx.Err()
 	case <-timer.C:
 	}
 
+	s.log.WarnCtx(ctx, "graceful stop timed out; forcing stop",
+		logging.Dur("shutdown_timeout", s.cfg.ShutdownTimeout))
 	forced := make(chan struct{})
 	go func() {
 		s.srv.Stop()
@@ -425,8 +446,6 @@ func (s *Server) stop(ctx context.Context) error {
 
 	select {
 	case <-forced:
-		s.log.WarnCtx(ctx, "graceful stop timed out; forced stop",
-			logging.Dur("shutdown_timeout", s.cfg.ShutdownTimeout))
 		<-s.done
 		return nil
 	case <-ctx.Done():
