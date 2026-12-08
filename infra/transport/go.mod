@@ -9,7 +9,7 @@ require (
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4
 	github.com/stretchr/testify v1.12.1
 	github.com/webitel/webitel-go-kit/appconfig v0.2.0
-	github.com/webitel/webitel-go-kit/infra/discovery v0.0.0-20251224105820-8d9bcb902593
+	github.com/webitel/webitel-go-kit/infra/discovery v0.0.0-20261208113943-487e4aade2ac
 	github.com/webitel/webitel-go-kit/infra/health v0.4.0
 	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261208113943-e4d3e71fd0ca
 	github.com/webitel/webitel-go-kit/pkg/hostaddr v0.1.0
