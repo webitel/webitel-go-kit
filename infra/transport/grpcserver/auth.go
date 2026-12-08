@@ -3,6 +3,7 @@ package grpcserver
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	middleware "github.com/grpc-ecosystem/go-grpc-middleware/v2"
@@ -22,9 +23,10 @@ var publicServices = []string{
 }
 
 // authInterceptors returns the interceptors that call the AuthFunc of
-// [WithAuth] for every method that needs auth.
+// [WithAuth] for every method but the public and service methods and the
+// public services.
 func (s *Server) authInterceptors() (grpc.UnaryServerInterceptor, grpc.StreamServerInterceptor) {
-	m := authMatcher(s.opts.publicMethods)
+	m := authMatcher(slices.Concat(s.opts.publicMethods, s.opts.serviceMethods))
 	return selector.UnaryServerInterceptor(unaryAuth(s.opts.auth.fn), m),
 		selector.StreamServerInterceptor(streamAuth(s.opts.auth.fn), m)
 }
@@ -66,8 +68,8 @@ func authenticate(ctx context.Context, fn AuthFunc) (context.Context, error) {
 	return ctx, nil
 }
 
-// authMatcher matches the methods that need auth: all but skip and the
-// public services.
+// authMatcher matches every method but skip and the methods of the public
+// services.
 func authMatcher(skip []string) selector.Matcher {
 	set := make(map[string]struct{}, len(skip))
 	for _, m := range skip {
@@ -91,11 +93,16 @@ func authMatcher(skip []string) selector.Matcher {
 // method name "/pkg.Service/Method"; opt names the option they came from.
 func checkMethods(opt string, methods []string) error {
 	for _, m := range methods {
-		svc, method, ok := strings.Cut(strings.TrimPrefix(m, "/"), "/")
-		if !strings.HasPrefix(m, "/") || !ok || svc == "" || method == "" ||
-			strings.Contains(method, "/") || strings.Contains(m, "*") {
+		if !isFullMethod(m) {
 			return fmt.Errorf("grpcserver: %s: method %q is not \"/pkg.Service/Method\"", opt, m)
 		}
 	}
 	return nil
+}
+
+// isFullMethod reports whether m is "/pkg.Service/Method".
+func isFullMethod(m string) bool {
+	svc, method, ok := strings.Cut(strings.TrimPrefix(m, "/"), "/")
+	return strings.HasPrefix(m, "/") && ok && svc != "" && method != "" &&
+		!strings.Contains(method, "/") && !strings.Contains(m, "*")
 }

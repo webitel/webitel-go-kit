@@ -19,6 +19,8 @@ type AuthFunc func(ctx context.Context) (context.Context, error)
 type options struct {
 	auth           authOption
 	publicMethods  []string
+	serviceMethods []string
+	authz          *AuthzPolicy
 	logger         *logging.Logger
 	health         *health.Registry
 	publicEndpoint bool
@@ -57,6 +59,26 @@ func WithoutAuth() Option {
 func WithPublicMethods(m ...string) Option {
 	return func(o *options) {
 		o.publicMethods = append(o.publicMethods, m...)
+	}
+}
+
+// WithServiceMethods lets the methods m skip auth; only the peers that the
+// policy of [WithAuthzPolicy] allows may call them. Each method is a full
+// name, "/pkg.Service/Method"; [New] rejects any other form and requires
+// WithAuthzPolicy with this option.
+func WithServiceMethods(m ...string) Option {
+	return func(o *options) {
+		o.serviceMethods = append(o.serviceMethods, m...)
+	}
+}
+
+// WithAuthzPolicy checks every call against p before auth, except calls to
+// the health and reflection services. [New] rejects a policy that
+// authz.NewStatic rejects, and one with Principals unless TLS is enabled with
+// client certificates. The last one passed wins.
+func WithAuthzPolicy(p AuthzPolicy) Option {
+	return func(o *options) {
+		o.authz = &p
 	}
 }
 
