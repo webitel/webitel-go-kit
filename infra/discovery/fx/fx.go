@@ -52,6 +52,8 @@ type Config struct {
 	// Endpoints are static URLs of the service, such as "grpc://10.0.0.1:8080".
 	// URLs from the "discovery.endpoints" fx group follow them, sorted. The
 	// first one is the address Consul checks, so to pin it, list it here.
+	// Do not repeat a scheme the group already provides: endpoints of the same
+	// scheme overwrite each other in the registration.
 	Endpoints []string
 	Metadata  map[string]string
 	// Timeout defaults to DefaultTimeout.

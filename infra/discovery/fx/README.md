@@ -46,7 +46,9 @@ Servers add their URL through the `discovery.endpoints` fx group
 (`transportfx.Server` does it). The module resolves the functions of the group
 on start and appends the results to `Config.Endpoints` (optional, for static
 URLs): group endpoints follow the static ones, sorted, because fx shuffles the
-members of a group. A function that returns an error fails the start
+members of a group. `Config.Endpoints` must not repeat a scheme the group
+already provides: endpoints of the same scheme overwrite each other in the
+Consul registration. A function that returns an error fails the start
 and nothing is registered.
 
 ```go
