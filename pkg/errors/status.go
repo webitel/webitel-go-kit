@@ -1,6 +1,7 @@
 package errors
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 
@@ -46,9 +47,9 @@ func Status(code codes.Code, id, detail string) *status.Status {
 // It returns nil if st is nil or has the OK code.
 //
 // If the status message is an API Gateway error body (see [Status]), the error
-// carries the ID and the detail from it. Otherwise the whole message is the
-// error text. The error keeps the status code and wraps st.Err(), so
-// st.Err() is reachable with [As].
+// carries the ID and the detail from it, or the ID as the text when the detail
+// is empty. Otherwise the whole message is the error text. The error keeps the
+// status code and wraps st.Err(), so st.Err() is reachable with [As].
 func FromStatus(st *status.Status) error {
 	if st == nil || st.Code() == codes.OK {
 		return nil
@@ -59,7 +60,7 @@ func FromStatus(st *status.Status) error {
 
 	var body gatewayError
 	if err := json.Unmarshal([]byte(msg), &body); err == nil && (body.ID != "" || body.Detail != "") {
-		msg = body.Detail
+		msg = cmp.Or(body.Detail, body.ID)
 		if body.ID != "" {
 			wrappers = append(wrappers, WithID(body.ID))
 		}

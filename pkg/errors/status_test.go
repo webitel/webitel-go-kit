@@ -96,6 +96,13 @@ func TestFromStatus(t *testing.T) {
 			wantText: `{"foo":"bar"}`,
 		},
 		{
+			name:     "json with id and empty detail",
+			st:       status.New(codes.NotFound, `{"id":"storage.file.not_found","detail":"","code":404}`),
+			wantCode: codes.NotFound,
+			wantID:   "storage.file.not_found",
+			wantText: "storage.file.not_found",
+		},
+		{
 			name:     "json without id",
 			st:       status.New(codes.Aborted, `{"detail":"x","code":409}`),
 			wantCode: codes.Aborted,
