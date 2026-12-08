@@ -1,0 +1,271 @@
+package balancer
+
+import (
+	"context"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/balancer"
+	"google.golang.org/grpc/balancer/endpointsharding"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/credentials/insecure"
+	testpb "google.golang.org/grpc/interop/grpc_testing"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/resolver"
+	"google.golang.org/grpc/resolver/manual"
+	"google.golang.org/grpc/status"
+
+	"github.com/webitel/webitel-go-kit/infra/discovery"
+	discoveryresolver "github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
+)
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
+}
+
+type fakePicker struct{ id string }
+
+func (p fakePicker) Pick(balancer.PickInfo) (balancer.PickResult, error) {
+	return balancer.PickResult{Metadata: metadata.Pairs("instance", p.id)}, nil
+}
+
+type testChild struct {
+	id       string
+	dc       string
+	state    connectivity.State
+	noInst   bool
+	exitIdle *atomic.Bool
+}
+
+func childStates(children ...testChild) []endpointsharding.ChildState {
+	out := make([]endpointsharding.ChildState, 0, len(children))
+	for _, c := range children {
+		addr := resolver.Address{Addr: c.id + ":1"}
+		if !c.noInst {
+			addr = discoveryresolver.AddressWithInstance(c.id+":1", &discovery.ServiceInstance{
+				Id:       c.id,
+				Metadata: map[string]string{"dc": c.dc},
+			})
+		}
+		exitIdle := c.exitIdle
+		out = append(out, endpointsharding.ChildState{
+			Endpoint: resolver.Endpoint{Addresses: []resolver.Address{addr}},
+			State:    balancer.State{ConnectivityState: c.state, Picker: fakePicker{id: c.id}},
+			ExitIdle: func() {
+				if exitIdle != nil {
+					exitIdle.Store(true)
+				}
+			},
+		})
+	}
+	return out
+}
+
+func pick(t *testing.T, ctx context.Context, p balancer.Picker) (string, error) {
+	t.Helper()
+	res, err := p.Pick(balancer.PickInfo{FullMethodName: "/test.Service/Call", Ctx: ctx})
+	if err != nil {
+		return "", err
+	}
+	got := res.Metadata.Get("instance")
+	require.Len(t, got, 1)
+	return got[0], nil
+}
+
+func TestPicker_RoundRobin(t *testing.T) {
+	p := newPicker(childStates(
+		testChild{id: "a", state: connectivity.Ready},
+		testChild{id: "b", state: connectivity.Ready},
+		testChild{id: "c", state: connectivity.Ready},
+	), nil)
+
+	counts := make(map[string]int)
+	for range 6 {
+		id, err := pick(t, context.Background(), p)
+		require.NoError(t, err)
+		counts[id]++
+	}
+	assert.Equal(t, map[string]int{"a": 2, "b": 2, "c": 2}, counts)
+}
+
+func TestPicker_Sticky(t *testing.T) {
+	tests := []struct {
+		name         string
+		id           string
+		state        connectivity.State
+		want         string
+		wantErr      error
+		wantCode     codes.Code
+		wantExitIdle bool
+	}{
+		{name: "ready instance", id: "b", state: connectivity.Ready, want: "b"},
+		{name: "unknown instance", id: "x", state: connectivity.Ready, wantCode: codes.Unavailable},
+		{name: "connecting instance", id: "b", state: connectivity.Connecting, wantErr: balancer.ErrNoSubConnAvailable},
+		{name: "failed instance", id: "b", state: connectivity.TransientFailure, wantErr: balancer.ErrTransientFailure},
+		{name: "idle instance", id: "b", state: connectivity.Idle, wantErr: balancer.ErrNoSubConnAvailable, wantExitIdle: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var exitIdle atomic.Bool
+			p := newPicker(childStates(
+				testChild{id: "a", state: connectivity.Ready},
+				testChild{id: "b", state: tt.state, exitIdle: &exitIdle},
+				testChild{id: "c", state: connectivity.Ready},
+			), nil)
+			ctx := discovery.ContextWithInstance(context.Background(), tt.id)
+
+			for range 3 {
+				got, err := pick(t, ctx, p)
+				switch {
+				case tt.wantErr != nil:
+					require.ErrorIs(t, err, tt.wantErr)
+				case tt.wantCode != codes.OK:
+					require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
+				default:
+					require.NoError(t, err)
+					assert.Equal(t, tt.want, got)
+				}
+			}
+			assert.Equal(t, tt.wantExitIdle, exitIdle.Load())
+		})
+	}
+}
+
+func TestPicker_StickyWithPrefer(t *testing.T) {
+	p := newPicker(childStates(
+		testChild{id: "a", dc: "dc1", state: connectivity.Ready},
+		testChild{id: "b", dc: "dc2", state: connectivity.Ready},
+	), discovery.Prefer(discovery.Metadata("dc", "dc1")))
+
+	tests := []struct {
+		name string
+		ctx  context.Context
+		want string
+	}{
+		{name: "no context selector", ctx: context.Background(), want: "a"},
+		{name: "context instance", ctx: discovery.ContextWithInstance(context.Background(), "b"), want: "b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for range 4 {
+				got, err := pick(t, tt.ctx, p)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, got)
+			}
+		})
+	}
+}
+
+func TestPicker_PreferFallsBack(t *testing.T) {
+	p := newPicker(childStates(
+		testChild{id: "a", dc: "dc1", state: connectivity.TransientFailure},
+		testChild{id: "b", dc: "dc2", state: connectivity.Ready},
+	), discovery.Prefer(discovery.Metadata("dc", "dc1")))
+
+	for range 4 {
+		got, err := pick(t, context.Background(), p)
+		require.NoError(t, err)
+		assert.Equal(t, "b", got)
+	}
+}
+
+func TestPicker_NoChildren(t *testing.T) {
+	p := newPicker(nil, nil)
+
+	_, err := pick(t, context.Background(), p)
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	assert.Equal(t, "no instances", status.Convert(err).Message())
+}
+
+func TestPicker_WithoutInstances(t *testing.T) {
+	p := newPicker(childStates(
+		testChild{id: "a", state: connectivity.Ready, noInst: true},
+		testChild{id: "b", state: connectivity.Ready, noInst: true},
+	), nil)
+
+	counts := make(map[string]int)
+	for range 4 {
+		id, err := pick(t, context.Background(), p)
+		require.NoError(t, err)
+		counts[id]++
+	}
+	assert.Equal(t, map[string]int{"a": 2, "b": 2}, counts)
+
+	_, err := pick(t, discovery.ContextWithInstance(context.Background(), "a"), p)
+	assert.Equal(t, codes.Unavailable, status.Code(err))
+}
+
+type testServer struct {
+	testpb.UnimplementedTestServiceServer
+	id string
+}
+
+func (s *testServer) UnaryCall(context.Context, *testpb.SimpleRequest) (*testpb.SimpleResponse, error) {
+	return &testpb.SimpleResponse{Username: s.id}, nil
+}
+
+func startServer(t *testing.T, id string) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	srv := grpc.NewServer()
+	testpb.RegisterTestServiceServer(srv, &testServer{id: id})
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	return lis.Addr().String()
+}
+
+func TestBalancer_EndToEnd(t *testing.T) {
+	r := manual.NewBuilderWithScheme("balancer-test")
+	var endpoints []resolver.Endpoint
+	for _, id := range []string{"s1", "s2"} {
+		addr := startServer(t, id)
+		in := &discovery.ServiceInstance{Id: id, Endpoints: []string{"grpc://" + addr}}
+		endpoints = append(endpoints, resolver.Endpoint{
+			Addresses: []resolver.Address{discoveryresolver.AddressWithInstance(addr, in)},
+		})
+	}
+	r.InitialState(resolver.State{Endpoints: endpoints})
+
+	conn, err := grpc.NewClient(r.Scheme()+":///test",
+		grpc.WithResolvers(r),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"selector_round_robin":{}}]}`),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	client := testpb.NewTestServiceClient(conn)
+
+	call := func(ctx context.Context) string {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		res, err := client.UnaryCall(ctx, &testpb.SimpleRequest{}, grpc.WaitForReady(true))
+		require.NoError(t, err)
+		return res.GetUsername()
+	}
+
+	// Both instances are picked only once both are ready.
+	require.Eventually(t, func() bool {
+		first := call(context.Background())
+		return call(context.Background()) != first
+	}, 5*time.Second, 10*time.Millisecond)
+
+	prev := call(context.Background())
+	for range 4 {
+		got := call(context.Background())
+		assert.NotEqual(t, prev, got, "consecutive calls go to the same instance")
+		prev = got
+	}
+
+	ctx := discovery.ContextWithInstance(context.Background(), "s2")
+	for range 4 {
+		assert.Equal(t, "s2", call(ctx))
+	}
+}

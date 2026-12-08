@@ -1,0 +1,185 @@
+// Package balancer provides the selector_round_robin gRPC load balancer. It
+// spreads calls over ready instances with round robin, narrowed by the
+// discovery selector of the call context and the one the resolver passes in
+// its state.
+package balancer
+
+import (
+	"math/rand/v2"
+	"sync"
+	"sync/atomic"
+
+	"google.golang.org/grpc/balancer"
+	"google.golang.org/grpc/balancer/endpointsharding"
+	"google.golang.org/grpc/balancer/pickfirst"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/status"
+
+	"github.com/webitel/webitel-go-kit/infra/discovery"
+	discoveryresolver "github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
+)
+
+// Name is the name the balancer is registered under.
+const Name = "selector_round_robin"
+
+func init() {
+	balancer.Register(builder{})
+}
+
+type builder struct{}
+
+func (builder) Name() string { return Name }
+
+func (builder) Build(cc balancer.ClientConn, opts balancer.BuildOptions) balancer.Balancer {
+	b := &selectorBalancer{}
+	childBuilder := balancer.Get(pickfirst.Name).Build
+	b.Balancer = endpointsharding.NewBalancer(&pickerConn{ClientConn: cc, b: b}, opts, childBuilder, endpointsharding.Options{})
+	return b
+}
+
+type selectorBalancer struct {
+	balancer.Balancer
+
+	mu       sync.Mutex
+	selector discovery.Selector
+}
+
+func (b *selectorBalancer) UpdateClientConnState(ccs balancer.ClientConnState) error {
+	sel, _ := discoveryresolver.Selector(ccs.ResolverState.Attributes)
+	b.mu.Lock()
+	b.selector = sel
+	b.mu.Unlock()
+
+	// Enable the health listener in pickfirst children for client side health
+	// checks, as round_robin does.
+	ccs.ResolverState = pickfirst.EnableHealthListener(ccs.ResolverState)
+	return b.Balancer.UpdateClientConnState(ccs)
+}
+
+func (b *selectorBalancer) currentSelector() discovery.Selector {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.selector
+}
+
+// pickerConn replaces the endpointsharding picker with one that applies the
+// selectors.
+type pickerConn struct {
+	balancer.ClientConn
+	b *selectorBalancer
+}
+
+func (cc *pickerConn) UpdateState(state balancer.State) {
+	children := endpointsharding.ChildStatesFromPicker(state.Picker)
+	cc.ClientConn.UpdateState(balancer.State{
+		ConnectivityState: state.ConnectivityState,
+		Picker:            newPicker(children, cc.b.currentSelector()),
+	})
+}
+
+type child struct {
+	instance *discovery.ServiceInstance
+	state    connectivity.State
+	picker   balancer.Picker
+	exitIdle func()
+}
+
+// picker is immutable after newPicker except for the round robin counter.
+type picker struct {
+	selector discovery.Selector
+	// ready holds the children in the Ready state, all holds every child.
+	ready, all []*child
+	// readySelected is ready narrowed by selector, for calls without a
+	// context selector.
+	readySelected []*child
+	next          atomic.Uint32
+}
+
+func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *picker {
+	p := &picker{selector: sel}
+	for _, s := range states {
+		c := &child{
+			instance: childInstance(s),
+			state:    s.State.ConnectivityState,
+			picker:   s.State.Picker,
+			exitIdle: s.ExitIdle,
+		}
+		p.all = append(p.all, c)
+		if c.state == connectivity.Ready {
+			p.ready = append(p.ready, c)
+		}
+	}
+	p.readySelected = p.apply(nil, p.ready)
+	p.next.Store(rand.Uint32())
+	return p
+}
+
+// childInstance returns the service instance of the child endpoint. An
+// endpoint without one gets an instance of its own that no ID or metadata
+// selector matches.
+func childInstance(s endpointsharding.ChildState) *discovery.ServiceInstance {
+	var addr string
+	if len(s.Endpoint.Addresses) > 0 {
+		if in, ok := discoveryresolver.Instance(s.Endpoint.Addresses[0]); ok {
+			return in
+		}
+		addr = s.Endpoint.Addresses[0].Addr
+	}
+	return &discovery.ServiceInstance{Endpoints: []string{addr}}
+}
+
+// apply narrows xs by ctxSel, if not nil, then by the picker selector, if
+// set.
+func (p *picker) apply(ctxSel discovery.Selector, xs []*child) []*child {
+	if ctxSel == nil && p.selector == nil {
+		return xs
+	}
+	byInstance := make(map[*discovery.ServiceInstance]*child, len(xs))
+	instances := make([]*discovery.ServiceInstance, len(xs))
+	for i, c := range xs {
+		byInstance[c.instance] = c
+		instances[i] = c.instance
+	}
+	if ctxSel != nil {
+		instances = ctxSel(instances)
+	}
+	if p.selector != nil {
+		instances = p.selector(instances)
+	}
+	out := make([]*child, 0, len(instances))
+	for _, in := range instances {
+		if c, ok := byInstance[in]; ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
+	ctxSel, hasCtx := discovery.SelectorFromContext(info.Ctx)
+	cands := p.readySelected
+	if hasCtx {
+		cands = p.apply(ctxSel, p.ready)
+	}
+	if len(cands) > 0 {
+		return cands[p.next.Add(1)%uint32(len(cands))].picker.Pick(info)
+	}
+	if len(p.all) == 0 {
+		return balancer.PickResult{}, status.Error(codes.Unavailable, "no instances")
+	}
+	known := p.apply(ctxSel, p.all) // ctxSel nil when !hasCtx
+	if len(known) == 0 {
+		return balancer.PickResult{}, status.Error(codes.Unavailable, "no instance matches the selectors")
+	}
+	for _, c := range known {
+		switch c.state {
+		case connectivity.Idle:
+			c.exitIdle()
+			return balancer.PickResult{}, balancer.ErrNoSubConnAvailable
+		case connectivity.Connecting:
+			return balancer.PickResult{}, balancer.ErrNoSubConnAvailable
+		}
+	}
+	return balancer.PickResult{}, balancer.ErrTransientFailure
+}
