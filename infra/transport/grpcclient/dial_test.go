@@ -14,6 +14,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/propagation"
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -609,6 +612,63 @@ func TestDial_EgressAllowed(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, attempts)
 	assert.EqualValues(t, 1, served)
+}
+
+func TestDial_EgressPropagation(t *testing.T) {
+	orig := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.Baggage{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(orig) })
+	member, err := baggage.NewMember("webitel.domain.id", "1")
+	require.NoError(t, err)
+	bag, err := baggage.New(member)
+	require.NoError(t, err)
+	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+
+	tests := []struct {
+		name string
+		opts []Option
+		want []string
+	}{
+		{name: "internal", want: []string{"webitel.domain.id=1"}},
+		{name: "egress", opts: []Option{WithEgressPolicy(allow)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got metadata.MD
+			c := dial(t, "passthrough:///"+startServer(t, &testService{
+				emptyCall: func(ctx context.Context, _ int32) error {
+					got, _ = metadata.FromIncomingContext(ctx)
+					return nil
+				},
+			}), Config{}, tt.opts...)
+
+			require.NoError(t, call(baggage.ContextWithBaggage(t.Context(), bag), c))
+			assert.Equal(t, tt.want, got.Get("baggage"))
+		})
+	}
+}
+
+func TestTelemetry(t *testing.T) {
+	tests := []struct {
+		name       string
+		egress     bool
+		wantMeter  bool
+		wantFields bool
+	}{
+		{name: "internal", wantMeter: true, wantFields: true},
+		{name: "egress", egress: true},
+	}
+	orig := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(orig) })
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := telemetry(tt.egress)
+			assert.Equal(t, tt.wantMeter, o.MetricsOptions.MeterProvider != nil)
+			assert.Equal(t, tt.wantFields, len(o.TraceOptions.TextMapPropagator.Fields()) > 0)
+			assert.NotNil(t, o.TraceOptions.TracerProvider)
+		})
+	}
 }
 
 func TestEgressTarget(t *testing.T) {

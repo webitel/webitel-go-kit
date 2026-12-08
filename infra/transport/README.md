@@ -411,7 +411,10 @@ and a bare `host:port` (resolved through DNS). A target with an authority, such 
 
 The connection above is plaintext. Headers from `WithForwardedHeaders` and
 `WithHeaders` are sent to that target too, so configure on such a connection
-only the headers the target may receive.
+only the headers the target may receive. Trace context and baggage are not sent,
+and the connection records traces but no metrics: their `grpc.target` label
+would be the tenant host. Count tenant calls in your own interceptor with a
+bounded label, such as the integration type.
 
 A refused address fails the call at once with `UNAVAILABLE`: it is not retried,
 and a wait-for-ready call does not wait. Detect it with

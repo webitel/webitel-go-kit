@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
@@ -107,13 +108,7 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: bo, MinConnectTimeout: 20 * time.Second}),
 		grpc.WithKeepaliveParams(kp),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(cfg.MaxRecvMsgSize)),
-		grpcotel.DialOption(grpcotel.Options{
-			MetricsOptions: grpcotel.MetricsOptions{MeterProvider: otel.GetMeterProvider()},
-			TraceOptions: opentelemetry.TraceOptions{
-				TracerProvider:    otel.GetTracerProvider(),
-				TextMapPropagator: otel.GetTextMapPropagator(),
-			},
-		}),
+		grpcotel.DialOption(telemetry(o.egress != nil)),
 		grpc.WithChainUnaryInterceptor(unary...),
 		grpc.WithChainStreamInterceptor(stream...),
 	)
@@ -206,6 +201,25 @@ func closeProviderOnShutdown(conn *grpc.ClientConn, p certprovider.Provider) {
 		conn.WaitForStateChange(context.Background(), s)
 	}
 	p.Close()
+}
+
+// telemetry returns the OpenTelemetry options of a connection. A connection
+// with an egress policy records traces only: it sends no trace context or
+// baggage, and records no metrics, whose grpc.target would be a tenant host.
+func telemetry(egress bool) grpcotel.Options {
+	if egress {
+		return grpcotel.Options{TraceOptions: opentelemetry.TraceOptions{
+			TracerProvider:    otel.GetTracerProvider(),
+			TextMapPropagator: propagation.NewCompositeTextMapPropagator(),
+		}}
+	}
+	return grpcotel.Options{
+		MetricsOptions: grpcotel.MetricsOptions{MeterProvider: otel.GetMeterProvider()},
+		TraceOptions: opentelemetry.TraceOptions{
+			TracerProvider:    otel.GetTracerProvider(),
+			TextMapPropagator: otel.GetTextMapPropagator(),
+		},
+	}
 }
 
 // interceptors returns the unary and stream chains, outermost first: error
