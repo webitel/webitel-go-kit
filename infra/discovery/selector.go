@@ -13,9 +13,12 @@ type Selector func(instances []*ServiceInstance) []*ServiceInstance
 type selectorKey struct{}
 
 // ContextWithSelector returns a context whose calls go only to instances s
-// keeps. A selector already in ctx is narrowed by s, not replaced. s must not
-// be nil.
+// keeps. A selector already in ctx is narrowed by s, not replaced. It panics
+// if s is nil.
 func ContextWithSelector(ctx context.Context, s Selector) context.Context {
+	if s == nil {
+		panic("discovery: nil selector")
+	}
 	if prev, ok := SelectorFromContext(ctx); ok {
 		s = All(prev, s)
 	}
@@ -35,8 +38,11 @@ func SelectorFromContext(ctx context.Context) (Selector, bool) {
 	return s, ok
 }
 
-// Match keeps the instances for which f returns true. f must not be nil.
+// Match keeps the instances for which f returns true. It panics if f is nil.
 func Match(f func(*ServiceInstance) bool) Selector {
+	if f == nil {
+		panic("discovery: nil match func")
+	}
 	return func(instances []*ServiceInstance) []*ServiceInstance {
 		var out []*ServiceInstance
 		for _, in := range instances {
@@ -78,8 +84,9 @@ func MinVersion(v string) Selector {
 }
 
 // All keeps the instances every selector keeps, applying them in order. With
-// no selectors it keeps everything. No selector in s may be nil.
+// no selectors it keeps everything. It panics if any selector is nil.
 func All(s ...Selector) Selector {
+	checkSelectors("All", s)
 	return func(instances []*ServiceInstance) []*ServiceInstance {
 		for _, sel := range s {
 			instances = sel(instances)
@@ -89,8 +96,9 @@ func All(s ...Selector) Selector {
 }
 
 // Prefer returns the result of the first selector that keeps any instance, or
-// the input unchanged when none does. No selector in s may be nil.
+// the input unchanged when none does. It panics if any selector is nil.
 func Prefer(s ...Selector) Selector {
+	checkSelectors("Prefer", s)
 	return func(instances []*ServiceInstance) []*ServiceInstance {
 		for _, sel := range s {
 			if out := sel(instances); len(out) > 0 {
@@ -98,6 +106,14 @@ func Prefer(s ...Selector) Selector {
 			}
 		}
 		return instances
+	}
+}
+
+func checkSelectors(fn string, s []Selector) {
+	for _, sel := range s {
+		if sel == nil {
+			panic("discovery: nil selector passed to " + fn)
+		}
 	}
 }
 

@@ -131,3 +131,13 @@ func TestContextSelector(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, []*ServiceInstance{instA}, s(fixture()))
 }
+
+func TestNilSelectorPanics(t *testing.T) {
+	var nilSel Selector
+
+	assert.Panics(t, func() { Match(nil) })
+	assert.Panics(t, func() { All(MinVersion("26.01.0"), nil) })
+	assert.Panics(t, func() { Prefer(nil, MinVersion("26.01.0")) })
+	assert.Panics(t, func() { ContextWithSelector(context.Background(), nilSel) })
+	assert.NotPanics(t, func() { All(); Prefer() })
+}
