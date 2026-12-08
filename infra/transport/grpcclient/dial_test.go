@@ -648,14 +648,38 @@ func TestDial_EgressPropagation(t *testing.T) {
 	}
 }
 
+// enabled returns the metrics of names that set turns on. A nil set, which
+// means the default metrics, turns on none of them.
+func enabled(set *stats.MetricSet, names []string) []string {
+	if set == nil {
+		return nil
+	}
+	var out []string
+	for _, n := range names {
+		if set.Metrics()[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 func TestTelemetry(t *testing.T) {
 	tests := []struct {
-		name       string
-		egress     bool
-		wantMeter  bool
-		wantFields bool
+		name        string
+		isDiscovery bool
+		egress      bool
+		wantMeter   bool
+		wantFields  bool
+		wantMetrics []string
 	}{
 		{name: "internal", wantMeter: true, wantFields: true},
+		{
+			name:        "discovery",
+			isDiscovery: true,
+			wantMeter:   true,
+			wantFields:  true,
+			wantMetrics: append([]string{"grpc.client.call.duration"}, subchannelMetrics...),
+		},
 		{name: "egress", egress: true},
 	}
 	orig := otel.GetTextMapPropagator()
@@ -663,10 +687,12 @@ func TestTelemetry(t *testing.T) {
 	t.Cleanup(func() { otel.SetTextMapPropagator(orig) })
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			o := telemetry(tt.egress)
+			o := telemetry(tt.isDiscovery, tt.egress)
 			assert.Equal(t, tt.wantMeter, o.MetricsOptions.MeterProvider != nil)
 			assert.Equal(t, tt.wantFields, len(o.TraceOptions.TextMapPropagator.Fields()) > 0)
 			assert.NotNil(t, o.TraceOptions.TracerProvider)
+			assert.Equal(t, tt.wantMetrics, enabled(o.MetricsOptions.Metrics,
+				append([]string{"grpc.client.call.duration"}, subchannelMetrics...)))
 		})
 	}
 }

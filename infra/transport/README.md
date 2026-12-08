@@ -303,7 +303,10 @@ func newStorage(d discovery.Discovery, log *logging.Logger) (storagepb.StorageCl
 
 A `discovery:///name` target needs `WithDiscovery`; any other target
 (`dns:///host:8080`, `passthrough:///127.0.0.1:8080`) goes to gRPC as is.
-Calls are balanced round-robin over the ready instances.
+Calls are balanced round-robin over the ready instances. A `discovery:///`
+connection also records the `grpc.subchannel.*` metrics (connection attempts,
+disconnections, open connections), so failed connects to one instance show up
+even when calls go to the others.
 
 | Field | Default | Meaning |
 |---|---|---|
