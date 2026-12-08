@@ -86,8 +86,7 @@ func (b *builder) Build(target resolver.Target, cc resolver.ClientConn, _ resolv
 		w:       w,
 		cancel:  cancel,
 	}
-	r.wg.Add(1)
-	go r.watch(ctx)
+	r.wg.Go(func() { r.watch(ctx) })
 	return r, nil
 }
 
@@ -102,7 +101,6 @@ type discoveryResolver struct {
 }
 
 func (r *discoveryResolver) watch(ctx context.Context) {
-	defer r.wg.Done()
 	for {
 		instances, err := r.w.Next()
 		if err != nil {
