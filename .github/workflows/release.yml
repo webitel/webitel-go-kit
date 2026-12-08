@@ -46,6 +46,7 @@ on:
           - infra/health/fx
           - infra/httpproxy
           - infra/webitel/logger
+          - infra/webitel/logger/fx
           - infra/otel
           - infra/pgw
           - infra/pgw/fx
