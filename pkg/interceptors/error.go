@@ -51,12 +51,14 @@ func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServe
 		if errors.As(err, &gs) {
 			inner := gs.GRPCStatus()
 			var body rpcError
-			if json.Unmarshal([]byte(inner.Message()), &body) == nil && body.Id != "" {
+			if json.Unmarshal([]byte(inner.Message()), &body) == nil && body.Id != "" && (body.Code != 0 || body.Status != "") {
 				passthrough = inner.Err()
 			}
 		}
 		grpcCode = st.Code()
 		detail = st.Message()
+	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		grpcCode = status.FromContextError(err).Code()
 	} else {
 		grpcCode = codes.Internal
 	}
@@ -67,21 +69,17 @@ func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServe
 		return passthrough
 	}
 
+	httpCode = httpStatusFromCode(grpcCode)
 	switch grpcCode {
 	case codes.Unauthenticated:
-		httpCode = http.StatusUnauthorized
 		id = "api.process.unauthenticated"
 	case codes.PermissionDenied:
-		httpCode = http.StatusForbidden
 		id = "api.process.unauthorized"
 	case codes.NotFound:
-		httpCode = http.StatusNotFound
 		id = "api.process.not_found"
 	case codes.Aborted, codes.InvalidArgument, codes.AlreadyExists:
-		httpCode = http.StatusBadRequest
 		id = "api.process.bad_args"
 	default:
-		httpCode = http.StatusInternalServerError
 		id = "api.process.internal"
 	}
 
@@ -89,11 +87,50 @@ func logAndReturnGRPCError(ctx context.Context, err error, info *grpc.UnaryServe
 		Id:     id,
 		Detail: detail,
 		Code:   int32(httpCode),
-		Status: http.StatusText(httpCode),
+		Status: httpStatusText(httpCode),
 	}
 
 	marshaledErr, _ := json.Marshal(grpcErr)
 	return status.Error(grpcCode, string(marshaledErr))
+}
+
+const statusClientClosedRequest = 499
+
+func httpStatusText(code int) string {
+	if code == statusClientClosedRequest {
+		return "Client Closed Request"
+	}
+	return http.StatusText(code)
+}
+
+// httpStatusFromCode mirrors the grpc-gateway gRPC to HTTP status mapping.
+func httpStatusFromCode(code codes.Code) int {
+	switch code {
+	case codes.OK:
+		return http.StatusOK
+	case codes.Canceled:
+		return statusClientClosedRequest
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.OutOfRange:
+		return http.StatusBadRequest
+	case codes.DeadlineExceeded:
+		return http.StatusGatewayTimeout
+	case codes.NotFound:
+		return http.StatusNotFound
+	case codes.AlreadyExists, codes.Aborted:
+		return http.StatusConflict
+	case codes.PermissionDenied:
+		return http.StatusForbidden
+	case codes.Unauthenticated:
+		return http.StatusUnauthorized
+	case codes.ResourceExhausted:
+		return http.StatusTooManyRequests
+	case codes.Unimplemented:
+		return http.StatusNotImplemented
+	case codes.Unavailable:
+		return http.StatusServiceUnavailable
+	default:
+		return http.StatusInternalServerError
+	}
 }
 
 func logHandlerError(ctx context.Context, code codes.Code, method string, err error) {
