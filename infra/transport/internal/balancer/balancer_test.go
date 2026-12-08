@@ -2,7 +2,9 @@ package balancer
 
 import (
 	"context"
+	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,15 +26,24 @@ import (
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
 	discoveryresolver "github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
+	"github.com/webitel/webitel-go-kit/pkg/logging"
 )
 
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-type fakePicker struct{ id string }
+var errConnRefused = errors.New("connection refused")
+
+type fakePicker struct {
+	id  string
+	err error
+}
 
 func (p fakePicker) Pick(balancer.PickInfo) (balancer.PickResult, error) {
+	if p.err != nil {
+		return balancer.PickResult{}, p.err
+	}
 	return balancer.PickResult{Metadata: metadata.Pairs("instance", p.id)}, nil
 }
 
@@ -40,6 +51,7 @@ type testChild struct {
 	id       string
 	dc       string
 	state    connectivity.State
+	err      error
 	noInst   bool
 	exitIdle *atomic.Bool
 }
@@ -57,7 +69,7 @@ func childStates(children ...testChild) []endpointsharding.ChildState {
 		exitIdle := c.exitIdle
 		out = append(out, endpointsharding.ChildState{
 			Endpoint: resolver.Endpoint{Addresses: []resolver.Address{addr}},
-			State:    balancer.State{ConnectivityState: c.state, Picker: fakePicker{id: c.id}},
+			State:    balancer.State{ConnectivityState: c.state, Picker: fakePicker{id: c.id, err: c.err}},
 			ExitIdle: func() {
 				if exitIdle != nil {
 					exitIdle.Store(true)
@@ -100,15 +112,23 @@ func TestPicker_Sticky(t *testing.T) {
 		name         string
 		id           string
 		state        connectivity.State
+		childErr     error
 		want         string
 		wantErr      error
 		wantCode     codes.Code
+		wantMsg      string
 		wantExitIdle bool
 	}{
 		{name: "ready instance", id: "b", state: connectivity.Ready, want: "b"},
-		{name: "unknown instance", id: "x", state: connectivity.Ready, wantCode: codes.Unavailable},
+		{
+			name: "unknown instance", id: "x", state: connectivity.Ready,
+			wantCode: codes.Unavailable, wantMsg: "no instance matches the selectors",
+		},
 		{name: "connecting instance", id: "b", state: connectivity.Connecting, wantErr: balancer.ErrNoSubConnAvailable},
-		{name: "failed instance", id: "b", state: connectivity.TransientFailure, wantErr: balancer.ErrTransientFailure},
+		{
+			name: "failed instance", id: "b", state: connectivity.TransientFailure, childErr: errConnRefused,
+			wantErr: errConnRefused,
+		},
 		{name: "idle instance", id: "b", state: connectivity.Idle, wantErr: balancer.ErrNoSubConnAvailable, wantExitIdle: true},
 	}
 	for _, tt := range tests {
@@ -116,7 +136,7 @@ func TestPicker_Sticky(t *testing.T) {
 			var exitIdle atomic.Bool
 			p := newPicker(childStates(
 				testChild{id: "a", state: connectivity.Ready},
-				testChild{id: "b", state: tt.state, exitIdle: &exitIdle},
+				testChild{id: "b", state: tt.state, err: tt.childErr, exitIdle: &exitIdle},
 				testChild{id: "c", state: connectivity.Ready},
 			), nil)
 			ctx := discovery.ContextWithInstance(context.Background(), tt.id)
@@ -126,8 +146,11 @@ func TestPicker_Sticky(t *testing.T) {
 				switch {
 				case tt.wantErr != nil:
 					require.ErrorIs(t, err, tt.wantErr)
+					_, isStatus := status.FromError(err)
+					assert.False(t, isStatus, "a status error drops the call: %v", err)
 				case tt.wantCode != codes.OK:
 					require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
+					assert.Equal(t, tt.wantMsg, status.Convert(err).Message())
 				default:
 					require.NoError(t, err)
 					assert.Equal(t, tt.want, got)
@@ -180,8 +203,9 @@ func TestPicker_NoChildren(t *testing.T) {
 	p := newPicker(nil, nil)
 
 	_, err := pick(t, context.Background(), p)
-	require.Equal(t, codes.Unavailable, status.Code(err))
-	assert.Equal(t, "no instances", status.Convert(err).Message())
+	require.EqualError(t, err, "no instances")
+	_, isStatus := status.FromError(err)
+	assert.False(t, isStatus, "a status error drops wait-for-ready calls")
 }
 
 func TestPicker_WithoutInstances(t *testing.T) {
@@ -222,6 +246,39 @@ func startServer(t *testing.T, id string) string {
 	return lis.Addr().String()
 }
 
+type unaryCaller func(ctx context.Context) string
+
+// dial connects to target with the balancer and returns a function making a
+// wait-for-ready unary call that reports the server ID.
+func dial(t *testing.T, target string, r resolver.Builder) unaryCaller {
+	t.Helper()
+	conn, err := grpc.NewClient(target,
+		grpc.WithResolvers(r),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"selector_round_robin":{}}]}`),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	client := testpb.NewTestServiceClient(conn)
+
+	return func(ctx context.Context) string {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		res, err := client.UnaryCall(ctx, &testpb.SimpleRequest{}, grpc.WaitForReady(true))
+		require.NoError(t, err)
+		return res.GetUsername()
+	}
+}
+
+// waitReady returns once every instance in ids is ready: a wait-for-ready call
+// pinned to an instance waits until that instance connects.
+func waitReady(t *testing.T, call unaryCaller, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		require.Equal(t, id, call(discovery.ContextWithInstance(context.Background(), id)))
+	}
+}
+
 func TestBalancer_EndToEnd(t *testing.T) {
 	r := manual.NewBuilderWithScheme("balancer-test")
 	var endpoints []resolver.Endpoint
@@ -233,29 +290,8 @@ func TestBalancer_EndToEnd(t *testing.T) {
 		})
 	}
 	r.InitialState(resolver.State{Endpoints: endpoints})
-
-	conn, err := grpc.NewClient(r.Scheme()+":///test",
-		grpc.WithResolvers(r),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"selector_round_robin":{}}]}`),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	client := testpb.NewTestServiceClient(conn)
-
-	call := func(ctx context.Context) string {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		res, err := client.UnaryCall(ctx, &testpb.SimpleRequest{}, grpc.WaitForReady(true))
-		require.NoError(t, err)
-		return res.GetUsername()
-	}
-
-	// Both instances are picked only once both are ready.
-	require.Eventually(t, func() bool {
-		first := call(context.Background())
-		return call(context.Background()) != first
-	}, 5*time.Second, 10*time.Millisecond)
+	call := dial(t, r.Scheme()+":///test", r)
+	waitReady(t, call, "s1", "s2")
 
 	prev := call(context.Background())
 	for range 4 {
@@ -267,5 +303,60 @@ func TestBalancer_EndToEnd(t *testing.T) {
 	ctx := discovery.ContextWithInstance(context.Background(), "s2")
 	for range 4 {
 		assert.Equal(t, "s2", call(ctx))
+	}
+}
+
+type fakeWatcher struct {
+	instances chan []*discovery.ServiceInstance
+	stopped   chan struct{}
+	once      sync.Once
+}
+
+func (w *fakeWatcher) Next() ([]*discovery.ServiceInstance, error) {
+	select {
+	case in := <-w.instances:
+		return in, nil
+	case <-w.stopped:
+		return nil, context.Canceled
+	}
+}
+
+func (w *fakeWatcher) Stop() error {
+	w.once.Do(func() { close(w.stopped) })
+	return nil
+}
+
+type fakeDiscovery struct{ watcher *fakeWatcher }
+
+func (d *fakeDiscovery) GetService(context.Context, string) ([]*discovery.ServiceInstance, error) {
+	return nil, errors.New("not used")
+}
+
+func (d *fakeDiscovery) GetWatcher(context.Context, string) (discovery.Watcher, error) {
+	return d.watcher, nil
+}
+
+func TestBalancer_ResolverSelector(t *testing.T) {
+	w := &fakeWatcher{
+		instances: make(chan []*discovery.ServiceInstance, 1),
+		stopped:   make(chan struct{}),
+	}
+	var instances []*discovery.ServiceInstance
+	for id, dc := range map[string]string{"s1": "dc1", "s2": "dc2"} {
+		instances = append(instances, &discovery.ServiceInstance{
+			Id:        id,
+			Metadata:  map[string]string{"dc": dc},
+			Endpoints: []string{"grpc://" + startServer(t, id)},
+		})
+	}
+	w.instances <- instances
+
+	r := discoveryresolver.NewBuilder(&fakeDiscovery{watcher: w}, false, logging.New(),
+		discovery.Prefer(discovery.Metadata("dc", "dc1")))
+	call := dial(t, discoveryresolver.Scheme+":///svc", r)
+	waitReady(t, call, "s1", "s2")
+
+	for range 4 {
+		assert.Equal(t, "s1", call(context.Background()))
 	}
 }

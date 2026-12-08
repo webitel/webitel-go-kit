@@ -5,6 +5,7 @@
 package balancer
 
 import (
+	"errors"
 	"math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -84,6 +85,8 @@ type child struct {
 	picker   balancer.Picker
 	exitIdle func()
 }
+
+var errNoInstances = errors.New("no instances")
 
 // picker is immutable after newPicker except for the round robin counter.
 type picker struct {
@@ -166,10 +169,12 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 		return cands[p.next.Add(1)%uint32(len(cands))].picker.Pick(info)
 	}
 	if len(p.all) == 0 {
-		return balancer.PickResult{}, status.Error(codes.Unavailable, "no instances")
+		// Not a status error, so wait-for-ready calls wait for instances.
+		return balancer.PickResult{}, errNoInstances
 	}
 	known := p.apply(ctxSel, p.all) // ctxSel nil when !hasCtx
 	if len(known) == 0 {
+		// A status error ends the call without waiting or retries.
 		return balancer.PickResult{}, status.Error(codes.Unavailable, "no instance matches the selectors")
 	}
 	for _, c := range known {
@@ -181,5 +186,7 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 			return balancer.PickResult{}, balancer.ErrNoSubConnAvailable
 		}
 	}
-	return balancer.PickResult{}, balancer.ErrTransientFailure
+	// The children are in TransientFailure: the picker of one returns its last
+	// connection error.
+	return known[0].picker.Pick(info)
 }
