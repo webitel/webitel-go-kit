@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"buf.build/go/protovalidate"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -51,10 +52,9 @@ type Server struct {
 	log  *logging.Logger
 	srv  *grpc.Server
 
-	// policy checks calls against the policy of WithAuthzPolicy; nil without it.
-	policy *authz.StaticInterceptor
+	validator protovalidate.Validator
+	policy    *authz.StaticInterceptor
 
-	// provider holds the TLS key material while the server runs.
 	provider atomic.Pointer[certprovider.Provider]
 
 	mu           sync.Mutex
@@ -120,12 +120,18 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 		}
 	}
 
+	validator, err := protovalidate.New()
+	if err != nil {
+		return nil, fmt.Errorf("grpcserver: protovalidate: %w", err)
+	}
+
 	s := &Server{
-		cfg:      cfg.withDefaults(),
-		opts:     o,
-		policy:   policy,
-		done:     make(chan struct{}),
-		stopDone: make(chan struct{}),
+		cfg:       cfg.withDefaults(),
+		opts:      o,
+		policy:    policy,
+		validator: validator,
+		done:      make(chan struct{}),
+		stopDone:  make(chan struct{}),
 	}
 	if o.logger == nil {
 		s.log = logging.New(logging.WithComponent(Component))
@@ -209,6 +215,10 @@ func (s *Server) interceptors() ([]grpc.UnaryServerInterceptor, []grpc.StreamSer
 		unary = append(unary, authUnary)
 		stream = append(stream, authStream)
 	}
+
+	unaryValidation, streamValidation := s.validationInterceptors()
+	unary = append(unary, unaryValidation)
+	stream = append(stream, streamValidation)
 	unary = append(unary, s.opts.unary...)
 	stream = append(stream, s.opts.stream...)
 
