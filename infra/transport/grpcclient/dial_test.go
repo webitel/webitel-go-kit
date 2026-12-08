@@ -364,6 +364,14 @@ func TestDial_Discovery(t *testing.T) {
 	})
 }
 
+func TestDial_ContextSelectorWithoutDiscovery(t *testing.T) {
+	svc := &testService{}
+	c := dial(t, "passthrough:///"+startServer(t, svc), Config{})
+
+	require.NoError(t, call(discovery.ContextWithInstance(t.Context(), "call_center-1"), c))
+	assert.EqualValues(t, 1, svc.attempts.Load())
+}
+
 func TestDial_Selector(t *testing.T) {
 	a, b := &testService{}, &testService{}
 	d := newFakeDiscovery()

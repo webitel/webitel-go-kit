@@ -92,6 +92,9 @@ var errNoInstances = errors.New("no instances")
 // picker is immutable after newPicker except for the round robin counter.
 type picker struct {
 	selector discovery.Selector
+	// ctxSelectors is set when a child carries a discovery instance: the
+	// context selector applies to discovery targets only.
+	ctxSelectors bool
 	// ready holds the children in the Ready state, all holds every child.
 	ready, all []*child
 	// readySelected is ready narrowed by selector, for calls without a
@@ -103,8 +106,10 @@ type picker struct {
 func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *picker {
 	p := &picker{selector: sel}
 	for _, s := range states {
+		in, ok := childInstance(s)
+		p.ctxSelectors = p.ctxSelectors || ok
 		c := &child{
-			instance: childInstance(s),
+			instance: in,
 			state:    s.State.ConnectivityState,
 			picker:   s.State.Picker,
 			exitIdle: s.ExitIdle,
@@ -119,18 +124,18 @@ func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *pi
 	return p
 }
 
-// childInstance returns the service instance of the child endpoint. An
-// endpoint without one gets an instance of its own that no ID or metadata
-// selector matches.
-func childInstance(s endpointsharding.ChildState) *discovery.ServiceInstance {
+// childInstance returns the service instance of the child endpoint and
+// whether the discovery resolver set it. An endpoint without one gets an
+// instance of its own that no ID or metadata selector matches.
+func childInstance(s endpointsharding.ChildState) (*discovery.ServiceInstance, bool) {
 	var addr string
 	if len(s.Endpoint.Addresses) > 0 {
 		if in, ok := discoveryresolver.Instance(s.Endpoint.Addresses[0]); ok {
-			return in
+			return in, true
 		}
 		addr = s.Endpoint.Addresses[0].Addr
 	}
-	return &discovery.ServiceInstance{Endpoints: []string{addr}}
+	return &discovery.ServiceInstance{Endpoints: []string{addr}}, false
 }
 
 // apply narrows xs by ctxSel, if not nil, then by the picker selector, if
@@ -161,9 +166,12 @@ func (p *picker) apply(ctxSel discovery.Selector, xs []*child) []*child {
 }
 
 func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
-	ctxSel, hasCtx := discovery.SelectorFromContext(info.Ctx)
+	var ctxSel discovery.Selector
+	if p.ctxSelectors {
+		ctxSel, _ = discovery.SelectorFromContext(info.Ctx)
+	}
 	cands := p.readySelected
-	if hasCtx {
+	if ctxSel != nil {
 		cands = p.apply(ctxSel, p.ready)
 	}
 	if len(cands) > 0 {
@@ -173,7 +181,7 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 		// Not a status error, so wait-for-ready calls wait for instances.
 		return balancer.PickResult{}, errNoInstances
 	}
-	known := p.apply(ctxSel, p.all) // ctxSel nil when !hasCtx
+	known := p.apply(ctxSel, p.all)
 	if len(known) == 0 {
 		// A status error ends the call without waiting or retries.
 		return balancer.PickResult{}, status.Error(codes.Unavailable, "no instance matches the selectors")

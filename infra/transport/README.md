@@ -375,6 +375,9 @@ ctx = discovery.ContextWithSelector(ctx, discovery.Metadata("shard", "3"))
   `WithSelector` included; it does not replace it.
 - A sticky call to an instance that is no longer in discovery fails with
   `UNAVAILABLE` and is not retried.
+- The ctx selector applies to every call made with that ctx on any
+  `discovery:///` connection, so derive the ctx only for the calls that need it.
+  Connections to other targets ignore it.
 
 ### Headers and timeout
 

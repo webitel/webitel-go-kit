@@ -225,16 +225,28 @@ func TestPicker_WithoutInstances(t *testing.T) {
 		testChild{id: "b", state: connectivity.Ready, noInst: true},
 	), nil)
 
-	counts := make(map[string]int)
-	for range 4 {
-		id, err := pick(t, context.Background(), p)
-		require.NoError(t, err)
-		counts[id]++
+	tests := []struct {
+		name string
+		ctx  context.Context
+	}{
+		{name: "no context selector", ctx: context.Background()},
+		{name: "context instance is ignored", ctx: discovery.ContextWithInstance(context.Background(), "a")},
+		{
+			name: "context selector is ignored",
+			ctx:  discovery.ContextWithSelector(context.Background(), discovery.Metadata("dc", "dc1")),
+		},
 	}
-	assert.Equal(t, map[string]int{"a": 2, "b": 2}, counts)
-
-	_, err := pick(t, discovery.ContextWithInstance(context.Background(), "a"), p)
-	assert.Equal(t, codes.Unavailable, status.Code(err))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			counts := make(map[string]int)
+			for range 4 {
+				id, err := pick(t, tt.ctx, p)
+				require.NoError(t, err)
+				counts[id]++
+			}
+			assert.Equal(t, map[string]int{"a": 2, "b": 2}, counts)
+		})
+	}
 }
 
 type testServer struct {
