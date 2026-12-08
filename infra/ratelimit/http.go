@@ -118,25 +118,21 @@ type httpError struct {
 func HttpWriteError(w http.ResponseWriter, err error) {
 	const mediatype = "application/json; charset=utf-8"
 
-	var code int
+	var body httpError
 	switch errors.Code(err) {
 	case codes.ResourceExhausted:
-		code = http.StatusTooManyRequests
+		body = httpError{Code: http.StatusTooManyRequests, Status: errors.ID(err), Message: err.Error()}
 	case codes.PermissionDenied:
-		code = http.StatusForbidden
+		body = httpError{Code: http.StatusForbidden, Status: errors.ID(err), Message: err.Error()}
 	default:
-		code = http.StatusInternalServerError
+		body = httpError{Code: http.StatusInternalServerError, Message: http.StatusText(http.StatusInternalServerError)}
 	}
 
 	// Marshaling a struct of an integer and strings cannot fail.
-	data, _ := json.MarshalIndent(httpError{
-		Code:    code,
-		Status:  errors.ID(err),
-		Message: err.Error(),
-	}, "", "  ")
+	data, _ := json.MarshalIndent(body, "", "  ")
 
 	w.Header().Set("Content-Type", mediatype)
-	w.WriteHeader(code)
+	w.WriteHeader(body.Code)
 
 	_, _ = w.Write(data)
 }

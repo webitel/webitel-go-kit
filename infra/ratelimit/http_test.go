@@ -28,7 +28,7 @@ func TestHttpWriteError(t *testing.T) {
 		{"forbidden", ErrForbidden, http.StatusForbidden, bodyForbidden},
 		{
 			"unknown", stderrors.New("redis: timeout"), http.StatusInternalServerError,
-			`{"code":500,"message":"redis: timeout"}`,
+			`{"code":500,"message":"Internal Server Error"}`,
 		},
 	}
 	for _, tt := range tests {
