@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	middleware "github.com/grpc-ecosystem/go-grpc-middleware/v2"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors"
-	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector"
 	"google.golang.org/grpc"
 )
@@ -22,10 +22,33 @@ var publicServices = []string{
 // authInterceptors returns the interceptors that call the AuthFunc of
 // [WithAuth] for every method that needs auth.
 func (s *Server) authInterceptors() (grpc.UnaryServerInterceptor, grpc.StreamServerInterceptor) {
-	fn := auth.AuthFunc(s.opts.auth.fn)
 	m := authMatcher(s.opts.publicMethods)
-	return selector.UnaryServerInterceptor(auth.UnaryServerInterceptor(fn), m),
-		selector.StreamServerInterceptor(auth.StreamServerInterceptor(fn), m)
+	return selector.UnaryServerInterceptor(unaryAuth(s.opts.auth.fn), m),
+		selector.StreamServerInterceptor(streamAuth(s.opts.auth.fn), m)
+}
+
+// unaryAuth calls fn and passes the context it returns to the handler. An
+// AuthFuncOverride method of the service, which go-grpc-middleware's auth
+// calls instead of its AuthFunc, is not called.
+func unaryAuth(fn AuthFunc) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		ctx, err := fn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return handler(ctx, req)
+	}
+}
+
+// streamAuth is [unaryAuth] for streams.
+func streamAuth(fn AuthFunc) grpc.StreamServerInterceptor {
+	return func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		ctx, err := fn(ss.Context())
+		if err != nil {
+			return err
+		}
+		return handler(srv, &middleware.WrappedServerStream{ServerStream: ss, WrappedContext: ctx})
+	}
 }
 
 // authMatcher matches the methods that need auth: all but skip and the

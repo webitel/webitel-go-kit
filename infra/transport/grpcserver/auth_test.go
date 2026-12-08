@@ -21,6 +21,18 @@ import (
 
 type userKey struct{}
 
+// overrideService is a TestService with the AuthFuncOverride method of
+// go-grpc-middleware's auth package.
+type overrideService struct {
+	*testService
+	calls atomic.Int32
+}
+
+func (s *overrideService) AuthFuncOverride(ctx context.Context, _ string) (context.Context, error) {
+	s.calls.Add(1)
+	return ctx, nil
+}
+
 func TestAuth(t *testing.T) {
 	const unauthenticatedMsg = `{"id":"api.process.unauthenticated","detail":"token is missing","code":401,"status":"Unauthorized"}`
 
@@ -47,6 +59,7 @@ func TestAuth(t *testing.T) {
 	tests := []struct {
 		name      string
 		cfg       Config
+		override  bool // the service has AuthFuncOverride
 		opts      func(AuthFunc) []Option
 		token     string
 		call      func(context.Context, *grpc.ClientConn) error
@@ -65,6 +78,24 @@ func TestAuth(t *testing.T) {
 		},
 		{
 			name:      "no token in stream",
+			opts:      func(fn AuthFunc) []Option { return []Option{WithAuth(fn)} },
+			call:      stream,
+			wantCode:  codes.Unauthenticated,
+			wantMsg:   unauthenticatedMsg,
+			wantCalls: 1,
+		},
+		{
+			name:      "service with AuthFuncOverride",
+			override:  true,
+			opts:      func(fn AuthFunc) []Option { return []Option{WithAuth(fn)} },
+			call:      unary,
+			wantCode:  codes.Unauthenticated,
+			wantMsg:   unauthenticatedMsg,
+			wantCalls: 1,
+		},
+		{
+			name:      "service with AuthFuncOverride in stream",
+			override:  true,
 			opts:      func(fn AuthFunc) []Option { return []Option{WithAuth(fn)} },
 			call:      stream,
 			wantCode:  codes.Unauthenticated,
@@ -121,7 +152,12 @@ func TestAuth(t *testing.T) {
 					return &testgrpc.SimpleResponse{}, nil
 				},
 			}
-			_, conn := startServer(t, svc, tt.cfg, tt.opts(authFn)...)
+			var impl testgrpc.TestServiceServer = svc
+			override := &overrideService{testService: svc}
+			if tt.override {
+				impl = override
+			}
+			_, conn := startServer(t, impl, tt.cfg, tt.opts(authFn)...)
 
 			ctx := t.Context()
 			if tt.token != "" {
@@ -134,6 +170,7 @@ func TestAuth(t *testing.T) {
 				require.JSONEq(t, tt.wantMsg, st.Message())
 			}
 			assert.Equal(t, tt.wantCalls, calls.Load())
+			assert.Zero(t, override.calls.Load(), "AuthFuncOverride calls")
 			if tt.wantUser {
 				assert.Equal(t, "user-1", user.Load())
 			}
