@@ -88,7 +88,10 @@ func (c *Client) ForObject(objClass string) (*ObjectClient, error) {
 }
 
 // Send validates message and publishes it for the object class objClass of the
-// domain domainID. It sets the operation ID of message.
+// domain domainID. It sets the operation ID of message and returns it.
+//
+// A publisher error is returned together with the operation ID, because the
+// message may have reached the broker. A validation error returns an empty ID.
 func (c *Client) Send(ctx context.Context, domainID int64, objClass string, message *Message) (operationID string, err error) {
 	if objClass == "" {
 		return "", errors.New("no object")
@@ -107,14 +110,14 @@ func (c *Client) Send(ctx context.Context, domainID int64, objClass string, mess
 	if err != nil {
 		return "", err
 	}
-	// The publisher error is returned with the ID: the message may have reached the broker.
 	if err = c.publisher.Publish(ctx, Exchange, formatKey(domainID, objClass), body, nil); err != nil {
 		return message.OperationID, err
 	}
 	return message.OperationID, nil
 }
 
-// Send publishes message for the object class of c; see Client.Send.
+// Send publishes message for the object class of c and returns its operation
+// ID, with the same errors as Client.Send.
 func (c *ObjectClient) Send(ctx context.Context, domainID int64, message *Message) (operationID string, err error) {
 	if c == nil {
 		return "", errors.New("logger is nil")
@@ -135,8 +138,9 @@ func formatKey(domainID int64, objClass string) string {
 	return fmt.Sprintf("logger.%d.%s", domainID, objClass)
 }
 
-// ValidateMessage reports whether message has everything the logger service
-// requires.
+// ValidateMessage returns an error describing what the logger service requires
+// and message lacks: user IP, user ID, date, a known action and records for
+// create and update.
 func ValidateMessage(message *Message) error {
 	var errs []error
 	if message == nil {

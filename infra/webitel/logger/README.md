@@ -9,7 +9,7 @@ Publishes the audit log of object changes (create, update, delete) to the
 `infra/pubsub/rabbitmq` satisfies it, and adds the trace context itself.
 
 ```go
-pub, err := rabbitmq.NewPublisher(conn, cfg, logger) // conn: *rabbitmq.Connection
+pub, err := rabbitmq.NewPublisher(conn, cfg, log) // conn: *rabbitmq.Connection, log: *logging.Logger
 if err != nil {
     return err
 }
