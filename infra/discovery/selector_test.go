@@ -55,6 +55,31 @@ func TestMinVersion(t *testing.T) {
 	}
 }
 
+func TestMinVersionEdgeCases(t *testing.T) {
+	build := &ServiceInstance{Id: "build", Version: "26.03.0+abc"}
+	tests := []struct {
+		name      string
+		min       string
+		instances []*ServiceInstance
+		want      []*ServiceInstance
+	}{
+		{"build suffix on instance is ignored", "26.02.0", []*ServiceInstance{build}, []*ServiceInstance{build}},
+		{"build suffix does not raise the version", "26.03.1", []*ServiceInstance{build}, nil},
+		{"four-part minimum is unparsable", "26.02.0.1", []*ServiceInstance{instA, build}, nil},
+		{"empty minimum is unparsable", "", []*ServiceInstance{instA, build}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := MinVersion(tt.min)(tt.instances)
+			if tt.want == nil {
+				assert.Empty(t, got)
+				return
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestAll(t *testing.T) {
 	assert.Equal(t, fixture(), All()(fixture()))
 	got := All(MinVersion("26.01.0"), Metadata("dc", "dc2"))(fixture())

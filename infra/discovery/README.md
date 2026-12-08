@@ -133,7 +133,8 @@ selector := discovery.All(
 
 * `Match(f)`, `InstanceID(id)`, `Metadata(key, value)` keep matching instances.
 * `MinVersion("YY.MM.patch")` compares numbers, ignores a `-dev` or `+build`
-  suffix and drops instances with no or an unparsable version.
+  suffix and drops instances with no or an unparsable version; an unparsable
+  minimum keeps nothing.
 * `All(s...)` applies selectors in order; `Prefer(s...)` takes the first
   selector that keeps anything, or the input when none does.
 
