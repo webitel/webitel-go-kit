@@ -20,9 +20,6 @@ import (
 // Scheme is the target scheme served by the resolver.
 const Scheme = "discovery"
 
-// Component is the instrumentation scope of the resolver logs.
-const Component logging.Component = "github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
-
 const retryDelay = time.Second
 
 type (
@@ -64,7 +61,7 @@ type builder struct {
 // reached on their grpcs endpoint, falling back to grpc; without it, only on
 // grpc. A non-nil sel is passed to the balancer in the state attributes.
 func NewBuilder(d discovery.Discovery, tls bool, l *logging.Logger, sel discovery.Selector) resolver.Builder {
-	return &builder{discovery: d, tls: tls, log: l.WithComponent(Component), selector: sel}
+	return &builder{discovery: d, tls: tls, log: l, selector: sel}
 }
 
 func (b *builder) Scheme() string { return Scheme }
