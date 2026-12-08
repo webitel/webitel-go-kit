@@ -21,17 +21,21 @@ func convertError(err error) error {
 	if err == nil || err == io.EOF {
 		return err
 	}
+
 	if _, ok := errors.Lookup(err, errors.ErrKeyCode); ok {
 		return err
 	}
+
 	var s interface{ GRPCStatus() *status.Status }
 	if !errors.As(err, &s) {
 		return err
 	}
+
 	conv := errors.FromStatus(s.GRPCStatus())
 	if conv == nil {
 		return err
 	}
+
 	return errors.Wrap(conv, errors.WithCause(err))
 }
 
@@ -44,6 +48,7 @@ func streamErrors(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientCon
 	if err != nil {
 		return nil, convertError(err)
 	}
+
 	return errorsStream{cs}, nil
 }
 
@@ -54,6 +59,7 @@ type errorsStream struct {
 
 func (s errorsStream) Header() (md metadata.MD, err error) {
 	md, err = s.ClientStream.Header()
+
 	return md, convertError(err)
 }
 

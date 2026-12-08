@@ -72,8 +72,10 @@ func TestPolicyControl(t *testing.T) {
 			err := tt.policy.Control(t.Context(), "tcp", tt.address, nil)
 			if tt.allowed {
 				require.NoError(t, err)
+
 				return
 			}
+
 			require.ErrorIs(t, err, ErrDenied)
 			assert.ErrorContains(t, err, tt.address)
 		})
@@ -86,9 +88,11 @@ func TestPolicyDialer(t *testing.T) {
 	t.Cleanup(func() { _ = l.Close() })
 
 	d := &net.Dialer{ControlContext: Policy{}.Control}
+
 	conn, err := d.Dial("tcp", l.Addr().String())
 	if conn != nil {
 		_ = conn.Close()
 	}
+
 	require.ErrorIs(t, err, ErrDenied)
 }

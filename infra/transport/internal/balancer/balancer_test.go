@@ -26,9 +26,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
+	"github.com/webitel/webitel-go-kit/pkg/logging"
+
 	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 	discoveryresolver "github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
-	"github.com/webitel/webitel-go-kit/pkg/logging"
 )
 
 func TestMain(m *testing.M) {
@@ -49,6 +50,7 @@ func (p fakePicker) Pick(balancer.PickInfo) (balancer.PickResult, error) {
 	if p.err != nil {
 		return balancer.PickResult{}, p.err
 	}
+
 	return balancer.PickResult{Metadata: metadata.Pairs("instance", p.id)}, nil
 }
 
@@ -71,6 +73,7 @@ func childStates(children ...testChild) []endpointsharding.ChildState {
 				Metadata: map[string]string{"dc": c.dc},
 			})
 		}
+
 		exitIdle := c.exitIdle
 		out = append(out, endpointsharding.ChildState{
 			Endpoint: ep,
@@ -82,17 +85,21 @@ func childStates(children ...testChild) []endpointsharding.ChildState {
 			},
 		})
 	}
+
 	return out
 }
 
 func pick(t *testing.T, ctx context.Context, p balancer.Picker) (string, error) {
 	t.Helper()
+
 	res, err := p.Pick(balancer.PickInfo{FullMethodName: "/test.Service/Call", Ctx: ctx})
 	if err != nil {
 		return "", err
 	}
+
 	got := res.Metadata.Get("instance")
 	require.Len(t, got, 1)
+
 	return got[0], nil
 }
 
@@ -112,11 +119,14 @@ func TestPicker_RoundRobin(t *testing.T) {
 	), nil)
 
 	counts := make(map[string]int)
+
 	for range 6 {
 		id, err := pick(t, t.Context(), p)
 		require.NoError(t, err)
+
 		counts[id]++
 	}
+
 	assert.Equal(t, map[string]int{"a": 2, "b": 2, "c": 2}, counts)
 }
 
@@ -151,6 +161,7 @@ func TestPicker_Sticky(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var exitIdle atomic.Bool
+
 			p := newPicker(childStates(
 				testChild{id: "a", state: connectivity.Ready},
 				testChild{id: "b", state: tt.state, err: tt.childErr, exitIdle: &exitIdle},
@@ -163,6 +174,7 @@ func TestPicker_Sticky(t *testing.T) {
 				if tt.wantErr != nil {
 					require.ErrorIs(t, err, tt.wantErr)
 				}
+
 				switch {
 				case tt.wantCode != codes.OK:
 					require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
@@ -175,6 +187,7 @@ func TestPicker_Sticky(t *testing.T) {
 					assert.Equal(t, tt.want, got)
 				}
 			}
+
 			assert.Equal(t, tt.wantExitIdle, exitIdle.Load())
 		})
 	}
@@ -251,11 +264,14 @@ func TestPicker_WithoutInstances(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := tt.ctx(t.Context())
 			counts := make(map[string]int)
+
 			for range 4 {
 				id, err := pick(t, ctx, p)
 				require.NoError(t, err)
+
 				counts[id]++
 			}
+
 			assert.Equal(t, map[string]int{"a": 2, "b": 2}, counts)
 		})
 	}
@@ -263,6 +279,7 @@ func TestPicker_WithoutInstances(t *testing.T) {
 
 type testServer struct {
 	testpb.UnimplementedTestServiceServer
+
 	id string
 }
 
@@ -272,12 +289,17 @@ func (s *testServer) UnaryCall(context.Context, *testpb.SimpleRequest) (*testpb.
 
 func startServer(t *testing.T, id string) string {
 	t.Helper()
+
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+
 	srv := grpc.NewServer()
 	testpb.RegisterTestServiceServer(srv, &testServer{id: id})
+
 	go func() { _ = srv.Serve(lis) }()
+
 	t.Cleanup(srv.Stop)
+
 	return lis.Addr().String()
 }
 
@@ -287,6 +309,7 @@ type unaryCaller func(ctx context.Context) string
 // wait-for-ready unary call that reports the server ID.
 func dial(t *testing.T, target string, r resolver.Builder) unaryCaller {
 	t.Helper()
+
 	conn, err := grpc.NewClient(target,
 		grpc.WithResolvers(r),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -294,13 +317,16 @@ func dial(t *testing.T, target string, r resolver.Builder) unaryCaller {
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
+
 	client := testpb.NewTestServiceClient(conn)
 
 	return func(ctx context.Context) string {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
+
 		res, err := client.UnaryCall(ctx, &testpb.SimpleRequest{}, grpc.WaitForReady(true))
 		require.NoError(t, err)
+
 		return res.GetUsername()
 	}
 }
@@ -309,6 +335,7 @@ func dial(t *testing.T, target string, r resolver.Builder) unaryCaller {
 // pinned to an instance waits until that instance connects.
 func waitReady(t *testing.T, call unaryCaller, ids ...string) {
 	t.Helper()
+
 	for _, id := range ids {
 		require.Equal(t, id, call(discovery.ContextWithInstance(t.Context(), id)))
 	}
@@ -316,12 +343,15 @@ func waitReady(t *testing.T, call unaryCaller, ids ...string) {
 
 func TestBalancer_EndToEnd(t *testing.T) {
 	r := manual.NewBuilderWithScheme("balancer-test")
-	var endpoints []resolver.Endpoint
+
+	endpoints := make([]resolver.Endpoint, 0, 2)
+
 	for _, id := range []string{"s1", "s2"} {
 		addr := startServer(t, id)
 		in := &discovery.ServiceInstance{Id: id, Endpoints: []string{"grpc://" + addr}}
 		endpoints = append(endpoints, discoveryresolver.EndpointWithInstance(addr, in))
 	}
+
 	r.InitialState(resolver.State{Endpoints: endpoints})
 	call := dial(t, r.Scheme()+":///test", r)
 	waitReady(t, call, "s1", "s2")
@@ -356,6 +386,7 @@ func (w *fakeWatcher) Next() ([]*discovery.ServiceInstance, error) {
 
 func (w *fakeWatcher) Stop() error {
 	w.once.Do(func() { close(w.stopped) })
+
 	return nil
 }
 
@@ -374,7 +405,8 @@ func TestBalancer_ResolverSelector(t *testing.T) {
 		instances: make(chan []*discovery.ServiceInstance, 1),
 		stopped:   make(chan struct{}),
 	}
-	var instances []*discovery.ServiceInstance
+
+	instances := make([]*discovery.ServiceInstance, 0, 2)
 	for id, dc := range map[string]string{"s1": "dc1", "s2": "dc2"} {
 		instances = append(instances, &discovery.ServiceInstance{
 			Id:        id,
@@ -382,6 +414,7 @@ func TestBalancer_ResolverSelector(t *testing.T) {
 			Endpoints: []string{"grpc://" + startServer(t, id)},
 		})
 	}
+
 	w.instances <- instances
 
 	r := discoveryresolver.NewBuilder(&fakeDiscovery{watcher: w}, false, logging.New(),

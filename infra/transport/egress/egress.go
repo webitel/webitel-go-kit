@@ -78,6 +78,7 @@ func parsePrefixes(s ...string) []netip.Prefix {
 	for i, v := range s {
 		p[i] = netip.MustParsePrefix(v)
 	}
+
 	return p
 }
 
@@ -87,6 +88,7 @@ func (p Policy) Control(_ context.Context, _, address string, _ syscall.RawConn)
 	if !p.permits(address) {
 		return fmt.Errorf("%w: %s", ErrDenied, address)
 	}
+
 	return nil
 }
 
@@ -95,18 +97,22 @@ func (p Policy) permits(address string) bool {
 	if err != nil {
 		return false
 	}
+
 	if len(p.Ports) > 0 && !slices.Contains(p.Ports, ap.Port()) {
 		return false
 	}
 
 	orig := ap.Addr().WithZone("")
+
 	addr := unwrap(orig)
 	if matches(p.Allow, orig) || matches(p.Allow, addr) {
 		return true
 	}
+
 	if matches(private, addr) {
 		return p.AllowPrivate
 	}
+
 	return !matches(forbidden, addr)
 }
 
@@ -115,8 +121,10 @@ func unwrap(a netip.Addr) netip.Addr {
 	a = a.Unmap()
 	if a.Is6() && nat64.Contains(a) {
 		b := a.As16()
+
 		return netip.AddrFrom4([4]byte(b[12:]))
 	}
+
 	return a
 }
 

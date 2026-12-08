@@ -2,6 +2,7 @@ package grpcclient
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,10 +49,13 @@ func TestForwardedHeaders(t *testing.T) {
 			if names == nil {
 				names = []string{"X-Webitel-Access"}
 			}
+
 			var got metadata.MD
+
 			c := dial(t, "passthrough:///"+startServer(t, &testService{
 				emptyCall: func(ctx context.Context, _ int32) error {
 					got, _ = metadata.FromIncomingContext(ctx)
+
 					return nil
 				},
 			}), Config{}, WithForwardedHeaders(names...))
@@ -60,12 +64,15 @@ func TestForwardedHeaders(t *testing.T) {
 			if tt.in != nil {
 				ctx = metadata.NewIncomingContext(ctx, tt.in)
 			}
+
 			if tt.out != nil {
 				ctx = metadata.NewOutgoingContext(ctx, tt.out)
 			}
+
 			require.NoError(t, call(ctx, c))
 
 			assert.Equal(t, tt.wantAcc, got.Get("x-webitel-access"))
+
 			if tt.wantNone != "" {
 				assert.Empty(t, got.Get(tt.wantNone))
 			}
@@ -75,9 +82,11 @@ func TestForwardedHeaders(t *testing.T) {
 
 func TestForwardedHeaders_Stream(t *testing.T) {
 	var got metadata.MD
+
 	c := dial(t, "passthrough:///"+startServer(t, &testService{
 		outputCall: func(srv grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
 			got, _ = metadata.FromIncomingContext(srv.Context())
+
 			return nil
 		},
 	}), Config{}, WithForwardedHeaders("x-webitel-access"))
@@ -85,19 +94,24 @@ func TestForwardedHeaders_Stream(t *testing.T) {
 	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-webitel-access", "tok"))
 	s, err := outputCall(ctx, c)
 	require.NoError(t, err)
+
 	_, _ = s.Recv()
+
 	assert.Equal(t, []string{"tok"}, got.Get("x-webitel-access"))
 }
 
 func TestHeaders(t *testing.T) {
 	var unary, stream metadata.MD
+
 	c := dial(t, "passthrough:///"+startServer(t, &testService{
 		emptyCall: func(ctx context.Context, _ int32) error {
 			unary, _ = metadata.FromIncomingContext(ctx)
+
 			return nil
 		},
 		outputCall: func(srv grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
 			stream, _ = metadata.FromIncomingContext(srv.Context())
+
 			return nil
 		},
 	}), Config{}, WithHeaders("From-Service", "flow_manager"))
@@ -105,6 +119,7 @@ func TestHeaders(t *testing.T) {
 	require.NoError(t, call(t.Context(), c))
 	s, err := outputCall(t.Context(), c)
 	require.NoError(t, err)
+
 	_, _ = s.Recv()
 
 	assert.Equal(t, []string{"flow_manager"}, unary.Get("from-service"))
@@ -119,13 +134,17 @@ func TestChainOrder(t *testing.T) {
 	in := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-webitel-access", "tok"))
 
 	t.Run("unary", func(t *testing.T) {
-		var md metadata.MD
-		var hasDeadline bool
-		o := append(opts, WithUnaryInterceptors(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, co ...grpc.CallOption) error {
+		var (
+			md          metadata.MD
+			hasDeadline bool
+		)
+
+		o := slices.Concat(opts, []Option{WithUnaryInterceptors(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, co ...grpc.CallOption) error {
 			md, _ = metadata.FromOutgoingContext(ctx)
 			_, hasDeadline = ctx.Deadline()
+
 			return invoker(ctx, method, req, reply, cc, co...)
-		}))
+		})})
 		c := dial(t, "passthrough:///"+startServer(t, &testService{}), Config{}, o...)
 
 		_, err := c.EmptyCall(in, &testgrpc.Empty{})
@@ -137,15 +156,19 @@ func TestChainOrder(t *testing.T) {
 
 	t.Run("stream", func(t *testing.T) {
 		var md metadata.MD
-		o := append(opts, WithStreamInterceptors(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, co ...grpc.CallOption) (grpc.ClientStream, error) {
+
+		o := slices.Concat(opts, []Option{WithStreamInterceptors(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, co ...grpc.CallOption) (grpc.ClientStream, error) {
 			md, _ = metadata.FromOutgoingContext(ctx)
+
 			return streamer(ctx, desc, cc, method, co...)
-		}))
+		})})
 		c := dial(t, "passthrough:///"+startServer(t, &testService{}), Config{}, o...)
 
 		s, err := outputCall(in, c)
 		require.NoError(t, err)
+
 		_, _ = s.Recv()
+
 		assert.Equal(t, []string{"tok"}, md.Get("x-webitel-access"))
 		assert.Equal(t, []string{"flow_manager"}, md.Get("from-service"))
 	})

@@ -43,8 +43,10 @@ func TestMain(m *testing.M) {
 }
 
 func TestServiceConfig(t *testing.T) {
-	const lb = `"loadBalancingConfig":[{"selector_round_robin":{}}]`
-	const throttling = `"retryThrottling":{"maxTokens":10,"tokenRatio":0.1}`
+	const (
+		lb         = `"loadBalancingConfig":[{"selector_round_robin":{}}]`
+		throttling = `"retryThrottling":{"maxTokens":10,"tokenRatio":0.1}`
+	)
 
 	tests := []struct {
 		name string
@@ -94,6 +96,7 @@ func (s *testService) StreamingOutputCall(_ *testgrpc.StreamingOutputCallRequest
 	if s.outputCall == nil {
 		return nil
 	}
+
 	return s.outputCall(srv)
 }
 
@@ -104,6 +107,7 @@ func (s *testService) EmptyCall(ctx context.Context, _ *testgrpc.Empty) (*testgr
 			return nil, err
 		}
 	}
+
 	return &testgrpc.Empty{}, nil
 }
 
@@ -113,10 +117,14 @@ func startServer(t *testing.T, svc testgrpc.TestServiceServer) string {
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+
 	s := grpc.NewServer()
 	testgrpc.RegisterTestServiceServer(s, svc)
+
 	go func() { _ = s.Serve(lis) }()
+
 	t.Cleanup(s.Stop)
+
 	return lis.Addr().String()
 }
 
@@ -126,13 +134,16 @@ func dial(t *testing.T, target string, cfg Config, opts ...Option) testgrpc.Test
 	conn, err := Dial(target, cfg, opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
+
 	return testgrpc.NewTestServiceClient(conn)
 }
 
 func call(ctx context.Context, c testgrpc.TestServiceClient) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+
 	_, err := c.EmptyCall(ctx, &testgrpc.Empty{})
+
 	return err
 }
 
@@ -157,6 +168,7 @@ func TestDial_Retry(t *testing.T) {
 				if n == 1 {
 					return status.Error(codes.Unavailable, "down")
 				}
+
 				return nil
 			},
 			wantCode:     codes.OK,
@@ -324,6 +336,7 @@ func TestDial_Validation(t *testing.T) {
 			if err == nil {
 				_ = conn.Close()
 			}
+
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
@@ -342,11 +355,14 @@ func TestDial_TLS(t *testing.T) {
 	testgrpc.RegisterTestServiceServer(srv, &testService{})
 	require.NoError(t, srv.Start(t.Context()))
 	t.Cleanup(func() { _ = srv.Stop(context.Background()) })
+
 	endpoint, err := srv.Endpoint()
 	require.NoError(t, err)
 	u, err := url.Parse(endpoint)
 	require.NoError(t, err)
+
 	target := "passthrough:///" + u.Host
+
 	d := newFakeDiscovery()
 	d.updates <- []*discovery.ServiceInstance{instance("a", u.Host)}
 
@@ -383,6 +399,7 @@ func TestDial_TLS(t *testing.T) {
 			if tt.target != "" {
 				tgt = tt.target
 			}
+
 			c := dial(t, tgt, Config{TLS: tt.tls}, tt.opts...)
 			err := call(t.Context(), c)
 			assert.Equal(t, tt.wantCode, status.Code(err))
@@ -406,6 +423,7 @@ func (c handshakeRecorder) ServerHandshake(conn net.Conn) (net.Conn, credentials
 		default:
 		}
 	}
+
 	return nc, info, err
 }
 
@@ -426,15 +444,19 @@ func TestDial_TLSWithoutClientCert(t *testing.T) {
 	}
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+
 	s := grpc.NewServer(grpc.Creds(creds))
 	testgrpc.RegisterTestServiceServer(s, &testService{})
+
 	go func() { _ = s.Serve(lis) }()
+
 	t.Cleanup(s.Stop)
 
 	c := dial(t, "passthrough:///"+lis.Addr().String(),
 		Config{TLS: TLS{Enabled: true, CA: caFile, ServerName: "storage"}})
 
 	assert.Equal(t, codes.Unavailable, status.Code(call(t.Context(), c)))
+
 	select {
 	case err := <-creds.errs:
 		assert.ErrorContains(t, err, "client didn't provide a certificate")
@@ -457,12 +479,12 @@ func (d *fakeDiscovery) GetService(context.Context, string) ([]*discovery.Servic
 }
 
 func (d *fakeDiscovery) GetWatcher(ctx context.Context, _ string) (discovery.Watcher, error) {
-	return &fakeWatcher{updates: d.updates, ctx: ctx, stop: make(chan struct{})}, nil
+	return &fakeWatcher{updates: d.updates, done: ctx.Done(), stop: make(chan struct{})}, nil
 }
 
 type fakeWatcher struct {
 	updates chan []*discovery.ServiceInstance
-	ctx     context.Context
+	done    <-chan struct{}
 	stop    chan struct{}
 	once    sync.Once
 }
@@ -473,13 +495,14 @@ func (w *fakeWatcher) Next() ([]*discovery.ServiceInstance, error) {
 		return in, nil
 	case <-w.stop:
 		return nil, context.Canceled
-	case <-w.ctx.Done():
+	case <-w.done:
 		return nil, context.Canceled
 	}
 }
 
 func (w *fakeWatcher) Stop() error {
 	w.once.Do(func() { close(w.stop) })
+
 	return nil
 }
 
@@ -489,8 +512,10 @@ func instance(id, addr string) *discovery.ServiceInstance {
 
 func TestDial_Discovery(t *testing.T) {
 	a, b := &testService{}, &testService{}
+
 	d := newFakeDiscovery()
 	d.updates <- []*discovery.ServiceInstance{instance("a", startServer(t, a)), instance("b", startServer(t, b))}
+
 	c := dial(t, "discovery:///svc", Config{}, WithDiscovery(d), WithLogger(logging.New()))
 
 	require.NoError(t, call(t.Context(), c))
@@ -500,9 +525,11 @@ func TestDial_Discovery(t *testing.T) {
 
 	t.Run("instance", func(t *testing.T) {
 		beforeA, beforeB := a.attempts.Load(), b.attempts.Load()
+
 		for range 10 {
 			require.NoError(t, call(discovery.ContextWithInstance(t.Context(), "b"), c))
 		}
+
 		assert.Equal(t, beforeA, a.attempts.Load())
 		assert.Equal(t, beforeB+10, b.attempts.Load())
 	})
@@ -528,13 +555,16 @@ func TestDial_ContextSelectorWithoutDiscovery(t *testing.T) {
 
 func TestDial_Selector(t *testing.T) {
 	a, b := &testService{}, &testService{}
+
 	d := newFakeDiscovery()
 	d.updates <- []*discovery.ServiceInstance{instance("a", startServer(t, a)), instance("b", startServer(t, b))}
+
 	c := dial(t, "discovery:///svc", Config{}, WithDiscovery(d), WithSelector(discovery.InstanceID("a")))
 
 	for range 10 {
 		require.NoError(t, call(t.Context(), c))
 	}
+
 	assert.EqualValues(t, 10, a.attempts.Load())
 	assert.Zero(t, b.attempts.Load())
 }
@@ -542,6 +572,7 @@ func TestDial_Selector(t *testing.T) {
 func TestDial_EmptyInstances(t *testing.T) {
 	d := newFakeDiscovery()
 	d.updates <- nil
+
 	c := dial(t, "discovery:///svc", Config{}, WithDiscovery(d))
 
 	start := time.Now()
@@ -552,14 +583,17 @@ func TestDial_EmptyInstances(t *testing.T) {
 
 func TestDial_UserAgent(t *testing.T) {
 	var got atomic.Value
+
 	svc := &testService{emptyCall: func(ctx context.Context, _ int32) error {
 		md, _ := metadata.FromIncomingContext(ctx)
 		got.Store(md.Get("user-agent"))
+
 		return nil
 	}}
 	c := dial(t, "passthrough:///"+startServer(t, svc), Config{}, WithUserAgent("cases/26.02.0"))
 
 	require.NoError(t, call(t.Context(), c))
+
 	agents, _ := got.Load().([]string)
 	require.Len(t, agents, 1)
 	assert.True(t, strings.HasPrefix(agents[0], "cases/26.02.0"), agents[0])
@@ -592,19 +626,24 @@ func egressCall(t *testing.T, opts []Option, callOpts ...grpc.CallOption) (attem
 	t.Helper()
 
 	svc := &testService{}
+
 	var counter attemptCounter
+
 	opts = append(opts, WithDialOptions(grpc.WithStatsHandler(&counter)))
 	c := dial(t, "passthrough:///"+startServer(t, svc), Config{}, opts...)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+
 	_, err = c.EmptyCall(ctx, &testgrpc.Empty{}, callOpts...)
+
 	return counter.n.Load(), svc.attempts.Load(), err
 }
 
 func TestDial_Egress(t *testing.T) {
 	plainDialer := grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
 		var d net.Dialer
+
 		return d.DialContext(ctx, "tcp", addr)
 	})
 
@@ -654,12 +693,15 @@ func TestDial_EgressAllowed(t *testing.T) {
 
 func TestDial_EgressPropagation(t *testing.T) {
 	orig := otel.GetTextMapPropagator()
+
 	otel.SetTextMapPropagator(propagation.Baggage{})
 	t.Cleanup(func() { otel.SetTextMapPropagator(orig) })
+
 	member, err := baggage.NewMember("webitel.domain.id", "1")
 	require.NoError(t, err)
 	bag, err := baggage.New(member)
 	require.NoError(t, err)
+
 	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
 
 	tests := []struct {
@@ -673,9 +715,11 @@ func TestDial_EgressPropagation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got metadata.MD
+
 			c := dial(t, "passthrough:///"+startServer(t, &testService{
 				emptyCall: func(ctx context.Context, _ int32) error {
 					got, _ = metadata.FromIncomingContext(ctx)
+
 					return nil
 				},
 			}), Config{}, tt.opts...)
@@ -692,12 +736,15 @@ func enabled(set *stats.MetricSet, names []string) []string {
 	if set == nil {
 		return nil
 	}
+
 	var out []string
+
 	for _, n := range names {
 		if set.Metrics()[n] {
 			out = append(out, n)
 		}
 	}
+
 	return out
 }
 
@@ -721,8 +768,10 @@ func TestTelemetry(t *testing.T) {
 		{name: "egress", egress: true},
 	}
 	orig := otel.GetTextMapPropagator()
+
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	t.Cleanup(func() { otel.SetTextMapPropagator(orig) })
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			o := telemetry(tt.isDiscovery, tt.egress)
@@ -779,6 +828,7 @@ func TestDial_EgressTarget(t *testing.T) {
 			if err == nil {
 				_ = conn.Close()
 			}
+
 			require.ErrorIs(t, err, egress.ErrDenied)
 		})
 	}
@@ -786,9 +836,11 @@ func TestDial_EgressTarget(t *testing.T) {
 
 func TestDial_ServiceInterceptors(t *testing.T) {
 	var order []string
+
 	mk := func(name string) grpc.UnaryClientInterceptor {
 		return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			order = append(order, name)
+
 			return invoker(ctx, method, req, reply, cc, opts...)
 		}
 	}

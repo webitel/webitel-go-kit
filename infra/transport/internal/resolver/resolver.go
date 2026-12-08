@@ -39,6 +39,7 @@ func EndpointWithInstance(addr string, in *discovery.ServiceInstance) resolver.E
 // Instance returns the service instance ep belongs to.
 func Instance(ep resolver.Endpoint) (*discovery.ServiceInstance, bool) {
 	in, ok := ep.Attributes.Value(instanceKey{}).(*discovery.ServiceInstance)
+
 	return in, ok && in != nil
 }
 
@@ -48,6 +49,7 @@ func Selector(attrs *attributes.Attributes) (discovery.Selector, bool) {
 	if !ok || sel == nil {
 		return nil, false
 	}
+
 	return *sel, true
 }
 
@@ -74,9 +76,11 @@ func (b *builder) Build(target resolver.Target, cc resolver.ClientConn, _ resolv
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+
 	w, err := b.discovery.GetWatcher(ctx, service)
 	if err != nil {
 		cancel()
+
 		return nil, fmt.Errorf("resolver: watch service %q: %w", service, err)
 	}
 
@@ -88,6 +92,7 @@ func (b *builder) Build(target resolver.Target, cc resolver.ClientConn, _ resolv
 		cancel:  cancel,
 	}
 	r.wg.Go(func() { r.watch(ctx) })
+
 	return r, nil
 }
 
@@ -108,7 +113,9 @@ func (r *discoveryResolver) watch(ctx context.Context) {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return
 			}
+
 			r.b.log.WarnCtx(ctx, "discovery watch failed", logging.Str("service", r.service), logging.Err(err))
+
 			select {
 			case <-time.After(retryDelay):
 				continue
@@ -116,13 +123,16 @@ func (r *discoveryResolver) watch(ctx context.Context) {
 				return
 			}
 		}
+
 		r.update(ctx, instances)
 	}
 }
 
 func (r *discoveryResolver) update(ctx context.Context, instances []*discovery.ServiceInstance) {
 	var endpoints []resolver.Endpoint
+
 	seen := make(map[string]struct{})
+
 	for _, in := range instances {
 		addr, ok := r.b.address(in)
 		if !ok {
@@ -130,11 +140,14 @@ func (r *discoveryResolver) update(ctx context.Context, instances []*discovery.S
 				r.b.log.ErrorCtx(ctx, "instance serves only grpcs but the client has no TLS; skipped",
 					logging.Str("service", r.service), logging.Str("instance", in.Id))
 			}
+
 			continue
 		}
+
 		if _, dup := seen[addr]; dup {
 			continue
 		}
+
 		seen[addr] = struct{}{}
 		endpoints = append(endpoints, EndpointWithInstance(addr, in))
 	}
@@ -158,11 +171,13 @@ func (b *builder) address(in *discovery.ServiceInstance) (string, bool) {
 	if b.tls {
 		schemes = []string{"grpcs", "grpc"}
 	}
+
 	for _, scheme := range schemes {
 		if host, ok := endpointHost(in, scheme); ok {
 			return host, true
 		}
 	}
+
 	return "", false
 }
 
@@ -175,6 +190,7 @@ func endpointHost(in *discovery.ServiceInstance, scheme string) (string, bool) {
 			return u.Host, true
 		}
 	}
+
 	return "", false
 }
 

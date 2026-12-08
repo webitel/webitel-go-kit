@@ -52,12 +52,14 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
+
 	cfg = cfg.withDefaults()
 
 	isDiscovery := targetScheme(target) == resolver.Scheme
 	if err := validate(cfg, &o, isDiscovery); err != nil {
 		return nil, err
 	}
+
 	if o.egress != nil {
 		var err error
 		if target, err = egressTarget(target); err != nil {
@@ -76,15 +78,18 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 		dialOpts []grpc.DialOption
 		provider certprovider.Provider
 	)
+
 	if cfg.TLS.Enabled {
 		var (
 			creds credentials.TransportCredentials
 			err   error
 		)
+
 		provider, creds, err = tlsCredentials(cfg.TLS)
 		if err != nil {
 			return nil, err
 		}
+
 		dialOpts = append(dialOpts, grpc.WithTransportCredentials(creds))
 		if cfg.TLS.ServerName != "" {
 			dialOpts = append(dialOpts, grpc.WithAuthority(cfg.TLS.ServerName))
@@ -97,6 +102,7 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	if o.keepalive != nil {
 		kp = *o.keepalive
 	}
+
 	bo := backoff.DefaultConfig
 	bo.MaxDelay = 10 * time.Second
 	unary, stream := interceptors(cfg, &o)
@@ -104,8 +110,10 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	sc, err := serviceConfig(o.retry)
 	if err != nil {
 		closeProvider(provider)
+
 		return nil, err
 	}
+
 	dialOpts = append(dialOpts,
 		grpc.WithDefaultServiceConfig(sc),
 		grpc.WithDisableServiceConfig(),
@@ -120,12 +128,15 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	if o.userAgent != "" {
 		dialOpts = append(dialOpts, grpc.WithUserAgent(o.userAgent))
 	}
+
 	if isDiscovery {
 		dialOpts = append(dialOpts, grpc.WithResolvers(resolver.NewBuilder(o.discovery, cfg.TLS.Enabled, log, o.selector)))
 	}
+
 	dialOpts = append(dialOpts, o.dialOptions...)
 	if o.egress != nil {
 		d := net.Dialer{ControlContext: o.egress.Control}
+
 		dialOpts = append(dialOpts,
 			grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
 				return d.DialContext(ctx, "tcp", addr)
@@ -137,11 +148,14 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	conn, err := grpc.NewClient(target, dialOpts...)
 	if err != nil {
 		closeProvider(provider)
+
 		return nil, fmt.Errorf("grpcclient: %w", err)
 	}
+
 	if provider != nil {
 		go closeProviderOnShutdown(conn, provider)
 	}
+
 	return conn, nil
 }
 
@@ -149,21 +163,27 @@ func validate(cfg Config, o *options, isDiscovery bool) error {
 	if err := o.validate(); err != nil {
 		return err
 	}
+
 	if isDiscovery && o.discovery == nil {
 		return errors.New("grpcclient: discovery target needs WithDiscovery")
 	}
+
 	if o.selector != nil && !isDiscovery {
 		return errors.New("grpcclient: WithSelector needs a discovery:/// target")
 	}
+
 	if o.retry.MaxAttempts < 0 {
 		return errors.New("grpcclient: retry max attempts must not be negative")
 	}
+
 	if o.retry.InitialBackoff < 0 || o.retry.MaxBackoff < 0 {
 		return errors.New("grpcclient: retry backoffs must not be negative")
 	}
+
 	if m := o.retry.BackoffMultiplier; m < 0 || math.IsNaN(m) || math.IsInf(m, 0) {
 		return errors.New("grpcclient: retry backoff multiplier must be finite and not negative")
 	}
+
 	return cfg.validate()
 }
 
@@ -173,6 +193,7 @@ func targetScheme(target string) string {
 	if err != nil {
 		return ""
 	}
+
 	return u.Scheme
 }
 
@@ -186,13 +207,16 @@ func egressTarget(target string) (string, error) {
 		if u.Host != "" {
 			return "", fmt.Errorf("grpcclient: %w: target %q has an authority", egress.ErrDenied, target)
 		}
+
 		return target, nil
 	}
+
 	if _, port, err := net.SplitHostPort(target); err == nil {
 		if _, err := strconv.ParseUint(port, 10, 16); err == nil {
 			return "dns:///" + target, nil
 		}
 	}
+
 	return "", fmt.Errorf("grpcclient: %w: target %q", egress.ErrDenied, target)
 }
 
@@ -201,11 +225,14 @@ func tlsCredentials(c TLS) (certprovider.Provider, credentials.TransportCredenti
 	if err != nil {
 		return nil, nil, fmt.Errorf("grpcclient: tls: %w", err)
 	}
+
 	creds, err := tlsconfig.ClientCredentials(p, c.Cert != "")
 	if err != nil {
 		closeProvider(p)
+
 		return nil, nil, fmt.Errorf("grpcclient: tls: %w", err)
 	}
+
 	return p, creds, nil
 }
 
@@ -220,6 +247,7 @@ func closeProviderOnShutdown(conn *grpc.ClientConn, p certprovider.Provider) {
 	for s := conn.GetState(); s != connectivity.Shutdown; s = conn.GetState() {
 		conn.WaitForStateChange(context.Background(), s)
 	}
+
 	p.Close()
 }
 
@@ -243,6 +271,7 @@ func telemetry(isDiscovery, egress bool) grpcotel.Options {
 			TextMapPropagator: propagation.NewCompositeTextMapPropagator(),
 		}}
 	}
+
 	o := grpcotel.Options{
 		MetricsOptions: grpcotel.MetricsOptions{MeterProvider: otel.GetMeterProvider()},
 		TraceOptions: opentelemetry.TraceOptions{
@@ -253,6 +282,7 @@ func telemetry(isDiscovery, egress bool) grpcotel.Options {
 	if isDiscovery {
 		o.MetricsOptions.Metrics = grpcotel.DefaultMetrics().Add(subchannelMetrics...)
 	}
+
 	return o
 }
 
@@ -262,17 +292,21 @@ func telemetry(isDiscovery, egress bool) grpcotel.Options {
 func interceptors(cfg Config, o *options) ([]grpc.UnaryClientInterceptor, []grpc.StreamClientInterceptor) {
 	unary := []grpc.UnaryClientInterceptor{unaryErrors, unaryTimeout(cfg.Timeout)}
 	stream := []grpc.StreamClientInterceptor{streamErrors}
+
 	if len(o.forwarded) > 0 {
 		unary = append(unary, unaryForward(o.forwarded))
 		stream = append(stream, streamForward(o.forwarded))
 	}
+
 	if len(o.headers) > 0 {
 		unary = append(unary, unaryHeaders(o.headers))
 		stream = append(stream, streamHeaders(o.headers))
 	}
+
 	return append(unary, o.unary...), append(stream, o.stream...)
 }
 
+//nolint:tagliatelle // grpc service config keys are camelCase
 type retryPolicyJSON struct {
 	MaxAttempts          int      `json:"maxAttempts"`
 	InitialBackoff       string   `json:"initialBackoff"`
@@ -281,11 +315,13 @@ type retryPolicyJSON struct {
 	RetryableStatusCodes []uint32 `json:"retryableStatusCodes"`
 }
 
+//nolint:tagliatelle // grpc service config keys are camelCase
 type methodConfigJSON struct {
 	Name        []struct{}      `json:"name"`
 	RetryPolicy retryPolicyJSON `json:"retryPolicy"`
 }
 
+//nolint:tagliatelle // grpc service config keys are camelCase
 type serviceConfigJSON struct {
 	LoadBalancingConfig []map[string]struct{} `json:"loadBalancingConfig"`
 	MethodConfig        []methodConfigJSON    `json:"methodConfig,omitempty"`
@@ -302,23 +338,29 @@ func serviceConfig(p RetryPolicy) (string, error) {
 	if p.MaxAttempts == 0 {
 		p.MaxAttempts = defaultMaxAttempts
 	}
+
 	if p.InitialBackoff == 0 {
 		p.InitialBackoff = defaultInitialBackoff
 	}
+
 	if p.MaxBackoff == 0 {
 		p.MaxBackoff = defaultMaxBackoff
 	}
+
 	if p.BackoffMultiplier == 0 {
 		p.BackoffMultiplier = defaultBackoffMultiplier
 	}
+
 	if len(p.Codes) == 0 {
 		p.Codes = []codes.Code{codes.Unavailable}
 	}
 
 	var sc serviceConfigJSON
+
 	sc.LoadBalancingConfig = []map[string]struct{}{{balancer.Name: {}}}
 	sc.RetryThrottling.MaxTokens = 10
 	sc.RetryThrottling.TokenRatio = 0.1
+
 	if p.MaxAttempts > 1 {
 		rp := retryPolicyJSON{
 			MaxAttempts:       p.MaxAttempts,
@@ -329,12 +371,15 @@ func serviceConfig(p RetryPolicy) (string, error) {
 		for _, c := range p.Codes {
 			rp.RetryableStatusCodes = append(rp.RetryableStatusCodes, uint32(c))
 		}
+
 		sc.MethodConfig = []methodConfigJSON{{Name: []struct{}{{}}, RetryPolicy: rp}}
 	}
+
 	b, err := json.Marshal(sc)
 	if err != nil {
 		return "", fmt.Errorf("grpcclient: marshal service config: %w", err)
 	}
+
 	return string(b), nil
 }
 

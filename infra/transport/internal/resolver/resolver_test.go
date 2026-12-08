@@ -47,6 +47,7 @@ func (w *fakeWatcher) Next() ([]*discovery.ServiceInstance, error) {
 
 func (w *fakeWatcher) Stop() error {
 	w.once.Do(func() { close(w.stopped) })
+
 	return nil
 }
 
@@ -65,11 +66,13 @@ func (d *fakeDiscovery) GetWatcher(_ context.Context, name string) (discovery.Wa
 	if d.err != nil {
 		return nil, d.err
 	}
+
 	return d.watcher, nil
 }
 
 type fakeConn struct {
 	resolver.ClientConn
+
 	states chan resolver.State
 }
 
@@ -79,6 +82,7 @@ func newFakeConn() *fakeConn {
 
 func (c *fakeConn) UpdateState(s resolver.State) error {
 	c.states <- s
+
 	return nil
 }
 
@@ -86,39 +90,48 @@ func (c *fakeConn) ReportError(error) {}
 
 func (c *fakeConn) next(t *testing.T) resolver.State {
 	t.Helper()
+
 	select {
 	case s := <-c.states:
 		return s
 	case <-time.After(5 * time.Second):
 		t.Fatal("no state update")
+
 		return resolver.State{}
 	}
 }
 
 func build(t *testing.T, d discovery.Discovery, tls bool, l *logging.Logger, sel discovery.Selector, target string) (resolver.Resolver, *fakeConn, error) {
 	t.Helper()
+
 	cc := newFakeConn()
+
 	r, err := NewBuilder(d, tls, l, sel).Build(parseTarget(t, target), cc, resolver.BuildOptions{})
 	if err == nil {
 		t.Cleanup(r.Close)
 	}
+
 	return r, cc, err
 }
 
 func parseTarget(t *testing.T, s string) resolver.Target {
 	t.Helper()
+
 	u, err := url.Parse(s)
 	require.NoError(t, err)
+
 	return resolver.Target{URL: *u}
 }
 
 func addrs(s resolver.State) []string {
 	out := []string{}
+
 	for _, ep := range s.Endpoints {
 		for _, a := range ep.Addresses {
 			out = append(out, a.Addr)
 		}
 	}
+
 	return out
 }
 
@@ -181,6 +194,7 @@ func TestResolver_Update(t *testing.T) {
 			assert.Equal(t, "svc", d.service)
 
 			w.updates <- tt.instances
+
 			state := cc.next(t)
 			assert.Equal(t, tt.want, addrs(state))
 			assert.Nil(t, state.Attributes)
@@ -192,11 +206,13 @@ func TestResolver_Update(t *testing.T) {
 			}
 
 			var errs int
+
 			for _, r := range rec.Records() {
 				if strings.HasPrefix(r.Severity().String(), "ERROR") {
 					errs++
 				}
 			}
+
 			if tt.wantError {
 				assert.Equal(t, 1, errs)
 			} else {
@@ -212,9 +228,11 @@ func TestResolver_EmptyList(t *testing.T) {
 	require.NoError(t, err)
 
 	w.updates <- []*discovery.ServiceInstance{{Id: "a", Endpoints: []string{"grpc://10.0.0.1:8080"}}}
+
 	assert.Equal(t, []string{"10.0.0.1:8080"}, addrs(cc.next(t)))
 
 	w.updates <- nil
+
 	assert.Empty(t, cc.next(t).Endpoints)
 }
 
@@ -224,10 +242,12 @@ func TestResolver_SelectorAttribute(t *testing.T) {
 	require.NoError(t, err)
 
 	w.updates <- []*discovery.ServiceInstance{{Id: "a", Endpoints: []string{"grpc://10.0.0.1:8080"}}}
+
 	state := cc.next(t)
 
 	sel, ok := Selector(state.Attributes)
 	require.True(t, ok)
+
 	a, b := &discovery.ServiceInstance{Id: "a"}, &discovery.ServiceInstance{Id: "b"}
 	assert.Equal(t, []*discovery.ServiceInstance{a}, sel([]*discovery.ServiceInstance{a, b}))
 
@@ -241,16 +261,19 @@ func TestResolver_Close(t *testing.T) {
 	require.NoError(t, err)
 
 	r.Close()
+
 	select {
 	case <-w.stopped:
 	default:
 		t.Fatal("watcher not stopped")
 	}
+
 	r.ResolveNow(resolver.ResolveNowOptions{})
 }
 
 func TestResolver_BuildError(t *testing.T) {
 	boom := errors.New("boom")
+
 	tests := []struct {
 		name    string
 		d       *fakeDiscovery
@@ -264,6 +287,7 @@ func TestResolver_BuildError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, err := build(t, tt.d, false, logging.New(), nil, tt.target)
 			require.Error(t, err)
+
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 			}

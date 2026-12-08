@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
+
 	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 	discoveryresolver "github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
 )
@@ -37,6 +38,7 @@ func (builder) Build(cc balancer.ClientConn, opts balancer.BuildOptions) balance
 	b := &selectorBalancer{}
 	childBuilder := balancer.Get(pickfirst.Name).Build
 	b.Balancer = endpointsharding.NewBalancer(&pickerConn{ClientConn: cc, b: b}, opts, childBuilder, endpointsharding.Options{})
+
 	return b
 }
 
@@ -49,6 +51,7 @@ type selectorBalancer struct {
 
 func (b *selectorBalancer) UpdateClientConnState(ccs balancer.ClientConnState) error {
 	sel, _ := discoveryresolver.Selector(ccs.ResolverState.Attributes)
+
 	b.mu.Lock()
 	b.selector = sel
 	b.mu.Unlock()
@@ -56,12 +59,14 @@ func (b *selectorBalancer) UpdateClientConnState(ccs balancer.ClientConnState) e
 	// Enable the health listener in pickfirst children for client side health
 	// checks, as round_robin does.
 	ccs.ResolverState = pickfirst.EnableHealthListener(ccs.ResolverState)
+
 	return b.Balancer.UpdateClientConnState(ccs)
 }
 
 func (b *selectorBalancer) currentSelector() discovery.Selector {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+
 	return b.selector
 }
 
@@ -69,6 +74,7 @@ func (b *selectorBalancer) currentSelector() discovery.Selector {
 // selectors.
 type pickerConn struct {
 	balancer.ClientConn
+
 	b *selectorBalancer
 }
 
@@ -105,6 +111,7 @@ type picker struct {
 
 func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *picker {
 	p := &picker{selector: sel}
+
 	for _, s := range states {
 		in, ok := childInstance(s)
 		p.ctxSelectors = p.ctxSelectors || ok
@@ -114,13 +121,16 @@ func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *pi
 			picker:   s.State.Picker,
 			exitIdle: s.ExitIdle,
 		}
+
 		p.all = append(p.all, c)
 		if c.state == connectivity.Ready {
 			p.ready = append(p.ready, c)
 		}
 	}
+
 	p.readySelected = p.apply(nil, p.ready)
 	p.next.Store(rand.Uint32())
+
 	return p
 }
 
@@ -131,10 +141,12 @@ func childInstance(s endpointsharding.ChildState) (*discovery.ServiceInstance, b
 	if in, ok := discoveryresolver.Instance(s.Endpoint); ok {
 		return in, true
 	}
+
 	var addr string
 	if len(s.Endpoint.Addresses) > 0 {
 		addr = s.Endpoint.Addresses[0].Addr
 	}
+
 	return &discovery.ServiceInstance{Endpoints: []string{addr}}, false
 }
 
@@ -144,24 +156,30 @@ func (p *picker) apply(ctxSel discovery.Selector, xs []*child) []*child {
 	if ctxSel == nil && p.selector == nil {
 		return xs
 	}
+
 	byInstance := make(map[*discovery.ServiceInstance]*child, len(xs))
+
 	instances := make([]*discovery.ServiceInstance, len(xs))
 	for i, c := range xs {
 		byInstance[c.instance] = c
 		instances[i] = c.instance
 	}
+
 	if ctxSel != nil {
 		instances = ctxSel(instances)
 	}
+
 	if p.selector != nil {
 		instances = p.selector(instances)
 	}
+
 	out := make([]*child, 0, len(instances))
 	for _, in := range instances {
 		if c, ok := byInstance[in]; ok {
 			out = append(out, c)
 		}
 	}
+
 	return out
 }
 
@@ -170,29 +188,37 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 	if p.ctxSelectors {
 		ctxSel, _ = discovery.SelectorFromContext(info.Ctx)
 	}
+
 	cands := p.readySelected
 	if ctxSel != nil {
 		cands = p.apply(ctxSel, p.ready)
 	}
+
 	if len(cands) > 0 {
 		return cands[p.next.Add(1)%uint32(len(cands))].picker.Pick(info)
 	}
+
 	if len(p.all) == 0 {
 		// Not a status error, so wait-for-ready calls wait for instances.
 		return balancer.PickResult{}, errNoInstances
 	}
+
 	known := p.apply(ctxSel, p.all)
 	if len(known) == 0 {
 		// A status error ends the call without waiting or retries.
 		return balancer.PickResult{}, status.Error(codes.Unavailable, "no instance matches the selectors")
 	}
+
 	for _, c := range known {
 		switch c.state {
 		case connectivity.Idle:
 			c.exitIdle()
+
 			return balancer.PickResult{}, balancer.ErrNoSubConnAvailable
 		case connectivity.Connecting:
 			return balancer.PickResult{}, balancer.ErrNoSubConnAvailable
+		case connectivity.Ready, connectivity.TransientFailure, connectivity.Shutdown:
+			// Look at the next child.
 		}
 	}
 	// The children are in TransientFailure: the picker of one returns its last
@@ -201,6 +227,7 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 	if errors.Is(err, egress.ErrDenied) {
 		return res, deniedError{err: err}
 	}
+
 	return res, err
 }
 

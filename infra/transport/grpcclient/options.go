@@ -7,8 +7,9 @@ import (
 	"google.golang.org/grpc/keepalive"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
-	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 	"github.com/webitel/webitel-go-kit/pkg/logging"
+
+	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 )
 
 // Option configures a connection made by [Dial].
@@ -34,6 +35,7 @@ func (o *options) validate() error {
 	if o.headersInvalid {
 		return errors.New("grpcclient: WithHeaders needs key and value pairs")
 	}
+
 	return nil
 }
 
@@ -64,8 +66,10 @@ func WithHeaders(kv ...string) Option {
 	return func(o *options) {
 		if len(kv)%2 != 0 {
 			o.headersInvalid = true
+
 			return
 		}
+
 		o.headers = append(o.headers, kv...)
 	}
 }

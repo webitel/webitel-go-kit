@@ -16,7 +16,11 @@ import (
 func TestTimeout(t *testing.T) {
 	t.Run("default applies without deadline", func(t *testing.T) {
 		c := dial(t, "passthrough:///"+startServer(t, &testService{
-			emptyCall: func(ctx context.Context, _ int32) error { <-ctx.Done(); return ctx.Err() },
+			emptyCall: func(ctx context.Context, _ int32) error {
+				<-ctx.Done()
+
+				return ctx.Err()
+			},
 		}), Config{Timeout: 50 * time.Millisecond})
 
 		start := time.Now()
@@ -27,19 +31,23 @@ func TestTimeout(t *testing.T) {
 
 	t.Run("caller deadline is kept", func(t *testing.T) {
 		var left time.Duration
+
 		c := dial(t, "passthrough:///"+startServer(t, &testService{
 			emptyCall: func(ctx context.Context, _ int32) error {
 				d, ok := ctx.Deadline()
 				if !ok {
 					return status.Error(codes.Internal, "no deadline")
 				}
+
 				left = time.Until(d)
+
 				return nil
 			},
 		}), Config{Timeout: 50 * time.Millisecond})
 
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
+
 		_, err := c.EmptyCall(ctx, &testgrpc.Empty{})
 		require.NoError(t, err)
 		assert.Greater(t, left, time.Second)
@@ -50,6 +58,7 @@ func TestTimeout(t *testing.T) {
 		c := dial(t, "passthrough:///"+startServer(t, &testService{
 			outputCall: func(srv grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
 				_, hasDeadline = srv.Context().Deadline()
+
 				return nil
 			},
 		}), Config{Timeout: 50 * time.Millisecond})

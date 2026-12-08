@@ -43,9 +43,11 @@ func (c Config) withDefaults() Config {
 	if c.Timeout == 0 {
 		c.Timeout = defaultTimeout
 	}
+
 	if c.MaxRecvMsgSize == 0 {
 		c.MaxRecvMsgSize = defaultMaxRecvMsgSize
 	}
+
 	return c
 }
 
@@ -54,22 +56,28 @@ func (c Config) validate() error {
 	if c.Timeout < 0 {
 		return errors.New("grpcclient: Config.Timeout must not be negative")
 	}
+
 	if c.MaxRecvMsgSize < 0 {
 		return errors.New("grpcclient: Config.MaxRecvMsgSize must not be negative")
 	}
+
 	if !c.TLS.Enabled {
 		if c.TLS.ServerName != "" {
 			return errors.New("grpcclient: Config.TLS.ServerName needs TLS enabled")
 		}
+
 		return nil
 	}
+
 	if c.TLS.CA == "" {
 		return errors.New("grpcclient: tls: ca is required")
 	}
+
 	files := tlsconfig.Files{CA: c.TLS.CA, Cert: c.TLS.Cert, Key: c.TLS.Key}
 	if err := tlsconfig.Check(files); err != nil {
 		return fmt.Errorf("grpcclient: tls: %w", err)
 	}
+
 	return nil
 }
 

@@ -48,10 +48,14 @@ func TestErrorsInterceptor(t *testing.T) {
 			wantText:  "upstream reset",
 		},
 		{
-			name:      "deadline",
-			emptyCall: func(ctx context.Context, _ int32) error { <-ctx.Done(); return ctx.Err() },
-			ctxTO:     10 * time.Millisecond,
-			wantCode:  codes.DeadlineExceeded,
+			name: "deadline",
+			emptyCall: func(ctx context.Context, _ int32) error {
+				<-ctx.Done()
+
+				return ctx.Err()
+			},
+			ctxTO:    10 * time.Millisecond,
+			wantCode: codes.DeadlineExceeded,
 		},
 		{
 			name: "service interceptor is inside",
@@ -75,8 +79,10 @@ func TestErrorsInterceptor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := dial(t, "passthrough:///"+startServer(t, &testService{emptyCall: tt.emptyCall}), Config{}, tt.opts...)
 			ctx := t.Context()
+
 			if tt.ctxTO > 0 {
 				var cancel context.CancelFunc
+
 				ctx, cancel = context.WithTimeout(ctx, tt.ctxTO)
 				defer cancel()
 			}
@@ -86,9 +92,11 @@ func TestErrorsInterceptor(t *testing.T) {
 			assert.Equal(t, tt.wantCode, errors.Code(err))
 			assert.Equal(t, tt.wantCode, status.Code(err))
 			assert.Equal(t, tt.wantID, errors.ID(err))
+
 			if tt.wantText != "" {
 				assert.Equal(t, tt.wantText, err.Error())
 			}
+
 			if tt.wantIs != nil {
 				assert.ErrorIs(t, err, tt.wantIs)
 			}
@@ -108,17 +116,21 @@ func streamEnd(t *testing.T, end error) error {
 					return err
 				}
 			}
+
 			return end
 		},
 	}), Config{})
 
 	s, err := outputCall(t.Context(), c)
 	require.NoError(t, err)
+
 	for range 2 {
 		_, err = s.Recv()
 		require.NoError(t, err)
 	}
+
 	_, err = s.Recv()
+
 	return err
 }
 
@@ -153,8 +165,10 @@ func TestErrorsInterceptor_Convert(t *testing.T) {
 			got := convertError(tt.err)
 			if tt.same {
 				assert.Same(t, tt.err, got)
+
 				return
 			}
+
 			assert.NoError(t, got)
 		})
 	}
