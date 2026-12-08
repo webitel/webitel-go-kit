@@ -76,24 +76,22 @@ func TestSend(t *testing.T) {
 
 	tests := []struct {
 		name string
-		send func(c *Client, msg *Message) error
+		send func(c *Client, msg *Message) (string, error)
 	}{
 		{
 			name: "client",
-			send: func(c *Client, msg *Message) error {
-				_, err := c.Send(ctx, 1, "cases", msg)
-				return err
+			send: func(c *Client, msg *Message) (string, error) {
+				return c.Send(ctx, 1, "cases", msg)
 			},
 		},
 		{
 			name: "object client",
-			send: func(c *Client, msg *Message) error {
+			send: func(c *Client, msg *Message) (string, error) {
 				oc, err := c.ForObject("cases")
 				if err != nil {
-					return err
+					return "", err
 				}
-				_, err = oc.Send(ctx, 1, msg)
-				return err
+				return oc.Send(ctx, 1, msg)
 			},
 		},
 	}
@@ -104,73 +102,17 @@ func TestSend(t *testing.T) {
 			require.NoError(t, err)
 			msg := newTestMessage()
 
-			require.NoError(t, tt.send(c, msg))
+			id, err := tt.send(c, msg)
+			require.NoError(t, err)
 
 			assert.Equal(t, 1, pub.calls)
 			assert.Equal(t, "logger", pub.exchange)
 			assert.Equal(t, "logger.1.cases", pub.routingKey)
 			assert.Nil(t, pub.headers)
 			assert.Equal(t, "req-1", pub.ctx.Value(ctxKey{}))
-			_, err = uuid.Parse(msg.OperationID)
+			_, err = uuid.Parse(id)
 			require.NoError(t, err)
-			assert.JSONEq(t, fmt.Sprintf(`{"records":[{"id":"7","newState":{"name":"x"}}],"requiredFields":{"userId":10,"userIp":"10.0.0.1","date":1733400000,"action":"update","operationId":%q}}`, msg.OperationID), string(pub.body))
-		})
-	}
-}
-
-func TestSendReturnsOperationID(t *testing.T) {
-	tests := []struct {
-		name    string
-		send    func(c *Client, msg *Message) (string, error)
-		pubErr  error
-		wantID  bool
-		wantErr error
-	}{
-		{
-			name: "client",
-			send: func(c *Client, msg *Message) (string, error) {
-				return c.Send(context.Background(), 1, "cases", msg)
-			},
-			wantID: true,
-		},
-		{
-			name: "object client",
-			send: func(c *Client, msg *Message) (string, error) {
-				oc, err := c.ForObject("cases")
-				if err != nil {
-					return "", err
-				}
-				return oc.Send(context.Background(), 1, msg)
-			},
-			wantID: true,
-		},
-		{
-			name: "publisher error",
-			send: func(c *Client, msg *Message) (string, error) {
-				return c.Send(context.Background(), 1, "cases", msg)
-			},
-			pubErr:  assert.AnError,
-			wantID:  true,
-			wantErr: assert.AnError,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			pub := &recordingPublisher{err: tt.pubErr}
-			c, err := New(pub)
-			require.NoError(t, err)
-			msg := newTestMessage()
-
-			id, err := tt.send(c, msg)
-
-			if tt.wantErr != nil {
-				require.ErrorIs(t, err, tt.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
-			require.Equal(t, 1, pub.calls)
-			assert.NotEmpty(t, id)
-			assert.Equal(t, msg.OperationID, id)
+			assert.Equal(t, id, msg.OperationID)
 			assert.JSONEq(t, fmt.Sprintf(`{"records":[{"id":"7","newState":{"name":"x"}}],"requiredFields":{"userId":10,"userIp":"10.0.0.1","date":1733400000,"action":"update","operationId":%q}}`, id), string(pub.body))
 		})
 	}
@@ -195,9 +137,13 @@ func TestSendPublisherError(t *testing.T) {
 	c, err := New(pub)
 	require.NoError(t, err)
 
-	_, err = c.Send(context.Background(), 1, "cases", newTestMessage())
+	msg := newTestMessage()
+
+	id, err := c.Send(context.Background(), 1, "cases", msg)
 
 	require.ErrorIs(t, err, assert.AnError)
+	assert.NotEmpty(t, id)
+	assert.Equal(t, msg.OperationID, id)
 }
 
 func TestSendCanceled(t *testing.T) {
