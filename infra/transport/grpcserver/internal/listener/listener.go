@@ -17,5 +17,6 @@ func NewContext(ctx context.Context, ln net.Listener) context.Context {
 // FromContext returns the listener carried by ctx, if any.
 func FromContext(ctx context.Context) (net.Listener, bool) {
 	ln, ok := ctx.Value(contextKey{}).(net.Listener)
+
 	return ln, ok
 }

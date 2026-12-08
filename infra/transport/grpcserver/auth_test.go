@@ -28,11 +28,13 @@ type userKey struct{}
 // go-grpc-middleware's auth package.
 type overrideService struct {
 	*testService
+
 	calls atomic.Int32
 }
 
 func (s *overrideService) AuthFuncOverride(ctx context.Context, _ string) (context.Context, error) {
 	s.calls.Add(1)
+
 	return ctx, nil
 }
 
@@ -47,16 +49,20 @@ func TestAuth(t *testing.T) {
 		if err != nil {
 			return err
 		}
+
 		if err := stream.Send(&rpb.ServerReflectionRequest{
 			MessageRequest: &rpb.ServerReflectionRequest_ListServices{},
 		}); err != nil {
 			return err
 		}
+
 		_, err = stream.Recv()
+
 		return err
 	}
 	healthCall := func(ctx context.Context, conn *grpc.ClientConn) error {
 		_, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+
 		return err
 	}
 	unary := func(ctx context.Context, conn *grpc.ClientConn) error {
@@ -64,6 +70,7 @@ func TestAuth(t *testing.T) {
 	}
 	empty := func(ctx context.Context, conn *grpc.ClientConn) error {
 		_, err := testgrpc.NewTestServiceClient(conn).EmptyCall(ctx, &testgrpc.Empty{})
+
 		return err
 	}
 	stream := func(ctx context.Context, conn *grpc.ClientConn) error {
@@ -193,36 +200,46 @@ func TestAuth(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls atomic.Int32
+
 			authFn := func(ctx context.Context) (context.Context, error) {
 				calls.Add(1)
+
 				switch v := metadata.ValueFromIncomingContext(ctx, "x-webitel-access"); {
 				case len(v) == 0 || (v[0] != "ok" && v[0] != "nil-context"):
 					return nil, errors.Unauthenticated("token is missing")
 				case v[0] == "nil-context":
 					return nil, nil
 				}
+
 				return context.WithValue(ctx, userKey{}, "user-1"), nil
 			}
+
 			var user atomic.Value
+
 			svc := &testService{
 				unaryCall: func(ctx context.Context, _ *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
 					if v, ok := ctx.Value(userKey{}).(string); ok {
 						user.Store(v)
 					}
+
 					return &testgrpc.SimpleResponse{}, nil
 				},
 				streamingOutputCall: func(_ *testgrpc.StreamingOutputCallRequest, ss grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
 					if v, ok := ss.Context().Value(userKey{}).(string); ok {
 						user.Store(v)
 					}
+
 					return ss.Send(&testgrpc.StreamingOutputCallResponse{})
 				},
 			}
+
 			var impl testgrpc.TestServiceServer = svc
+
 			override := &overrideService{testService: svc}
 			if tt.override {
 				impl = override
 			}
+
 			cfg := tt.cfg
 			cfg.Addr = "127.0.0.1:0"
 			s, err := New(cfg, tt.opts(authFn)...)
@@ -237,14 +254,18 @@ func TestAuth(t *testing.T) {
 			if tt.token != "" {
 				ctx = metadata.AppendToOutgoingContext(ctx, "x-webitel-access", tt.token)
 			}
+
 			err = tt.call(ctx, conn)
 			st := status.Convert(err)
 			require.Equal(t, tt.wantCode, st.Code(), "error: %v", err)
+
 			if tt.wantMsg != "" {
 				require.JSONEq(t, tt.wantMsg, st.Message())
 			}
+
 			assert.Equal(t, tt.wantCalls, calls.Load())
 			assert.Zero(t, override.calls.Load(), "AuthFuncOverride calls")
+
 			if tt.wantUser {
 				assert.Equal(t, "user-1", user.Load())
 			}
@@ -290,8 +311,10 @@ func TestNew_PublicMethodFormat(t *testing.T) {
 			s, err := New(Config{Addr: ":0"}, WithoutAuth(), WithPublicMethods(tt.method))
 			if tt.wantErr {
 				require.ErrorContains(t, err, tt.method)
+
 				return
 			}
+
 			require.NoError(t, err)
 			require.NoError(t, s.Stop(t.Context()))
 		})

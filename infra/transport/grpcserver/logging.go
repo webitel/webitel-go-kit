@@ -18,6 +18,7 @@ func (s *Server) unaryLogging(ctx context.Context, req any, info *grpc.UnaryServ
 	start := time.Now()
 	resp, err := handler(ctx, req)
 	s.logCall(ctx, info.FullMethod, err, time.Since(start))
+
 	return resp, err
 }
 
@@ -25,6 +26,7 @@ func (s *Server) streamLogging(srv any, ss grpc.ServerStream, info *grpc.StreamS
 	start := time.Now()
 	err := handler(srv, ss)
 	s.logCall(ss.Context(), info.FullMethod, err, time.Since(start))
+
 	return err
 }
 
@@ -34,12 +36,14 @@ func (s *Server) streamLogging(srv any, ss grpc.ServerStream, info *grpc.StreamS
 func (s *Server) logCall(ctx context.Context, method string, err error, d time.Duration) {
 	code := status.Code(err)
 	lvl := logging.LevelInfo
+
 	switch {
 	case code == codes.OK:
 		lvl = logging.LevelDebug
 	case errmap.IsServerCode(code):
 		lvl = logging.LevelError
 	}
+
 	if !s.log.Enabled(ctx, lvl) {
 		return
 	}
@@ -49,12 +53,15 @@ func (s *Server) logCall(ctx context.Context, method string, err error, d time.D
 		logging.Str("grpc.status", code.String()),
 		logging.Dur("duration", d),
 	}
+
 	if err != nil {
 		var se *statusError
 		if errors.As(err, &se) {
 			err = se.err
 		}
+
 		fields = append(fields, logging.Err(err), logging.KV(errorAttributes(err)...))
 	}
+
 	s.log.Log(ctx, lvl, "grpc call", fields...)
 }

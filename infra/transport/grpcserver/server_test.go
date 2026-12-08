@@ -56,6 +56,7 @@ func (s *testService) UnaryCall(ctx context.Context, req *testgrpc.SimpleRequest
 	if s.unaryCall == nil {
 		return &testgrpc.SimpleResponse{}, nil
 	}
+
 	return s.unaryCall(ctx, req)
 }
 
@@ -63,6 +64,7 @@ func (s *testService) StreamingOutputCall(req *testgrpc.StreamingOutputCallReque
 	if s.streamingOutputCall == nil {
 		return status.Error(codes.Unimplemented, "no handler")
 	}
+
 	return s.streamingOutputCall(req, stream)
 }
 
@@ -75,6 +77,7 @@ func startServer(t *testing.T, svc testgrpc.TestServiceServer, cfg Config, opts 
 	if cfg.Addr == "" {
 		cfg.Addr = "127.0.0.1:0"
 	}
+
 	s, err := New(cfg, append([]Option{WithoutAuth()}, opts...)...)
 	require.NoError(t, err)
 	testgrpc.RegisterTestServiceServer(s, svc)
@@ -93,6 +96,7 @@ func dial(t *testing.T, s *Server, creds credentials.TransportCredentials) *grpc
 	conn, err := grpc.NewClient("passthrough:///"+target, grpc.WithTransportCredentials(creds))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
+
 	return conn
 }
 
@@ -105,6 +109,7 @@ func recordSpans(t *testing.T) *tracetest.InMemoryExporter {
 	exp := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
 	origTP, origProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+
 	otel.SetTracerProvider(tp)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	t.Cleanup(func() {
@@ -112,6 +117,7 @@ func recordSpans(t *testing.T) *tracetest.InMemoryExporter {
 		otel.SetTextMapPropagator(origProp)
 		require.NoError(t, tp.Shutdown(context.Background()))
 	})
+
 	return exp
 }
 
@@ -120,15 +126,19 @@ func serverSpan(t *testing.T, exp *tracetest.InMemoryExporter, method string) tr
 	t.Helper()
 
 	var span tracetest.SpanStub
+
 	require.Eventually(t, func() bool {
 		for _, s := range exp.GetSpans() {
 			if s.Name == "Recv.grpc.testing.TestService."+method {
 				span = s
+
 				return true
 			}
 		}
+
 		return false
 	}, 5*time.Second, 10*time.Millisecond)
+
 	return span
 }
 
@@ -143,6 +153,7 @@ func hasRecord(rec *logtest.Recorder, lvl logging.Level, text string) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -159,6 +170,7 @@ func TestServer_Lifecycle(t *testing.T) {
 
 	endpoint, err := s.Endpoint()
 	require.NoError(t, err)
+
 	port := strconv.Itoa(s.ln.Addr().(*net.TCPAddr).Port)
 	require.Equal(t, "grpc://127.0.0.1:"+port, endpoint)
 
@@ -167,11 +179,13 @@ func TestServer_Lifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, s.Stop(t.Context()))
+
 	select {
 	case <-s.Done():
 	default:
 		t.Fatal("Done is open after Stop")
 	}
+
 	require.NoError(t, s.Err())
 	require.NoError(t, s.Stop(t.Context()))
 	require.Error(t, s.Start(t.Context()))
@@ -182,11 +196,13 @@ func TestServer_StopBeforeStart(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, s.Stop(t.Context()))
+
 	select {
 	case <-s.Done():
 	default:
 		t.Fatal("Done is open after Stop")
 	}
+
 	require.NoError(t, s.Err())
 	require.Error(t, s.Start(t.Context()))
 }
@@ -200,6 +216,7 @@ func TestServer_Advertise(t *testing.T) {
 			if !listen.Addr().IsUnspecified() || listen.Addr().Is4In6() {
 				return netip.AddrPort{}, net.InvalidAddrError(listen.String())
 			}
+
 			return netip.AddrPortFrom(netip.MustParseAddr(ip), listen.Port()), nil
 		}
 	}
@@ -259,8 +276,10 @@ func TestServer_Advertise(t *testing.T) {
 			if tt.advertise != nil {
 				orig := advertise
 				advertise = tt.advertise
+
 				t.Cleanup(func() { advertise = orig })
 			}
+
 			rec := logtest.NewRecorder()
 
 			s, _ := startServer(t, &testService{}, tt.cfg, recorderLogger(rec))
@@ -269,11 +288,15 @@ func TestServer_Advertise(t *testing.T) {
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				require.ErrorContains(t, err, "Advertise")
+
 				return
 			}
+
 			require.NoError(t, err)
+
 			port := strconv.Itoa(s.ln.Addr().(*net.TCPAddr).Port)
 			require.Equal(t, tt.want(port), endpoint)
+
 			if tt.wantWarn != "" {
 				require.True(t, hasRecord(rec, logging.LevelWarn, tt.wantWarn), "no Warn record with %q", tt.wantWarn)
 			} else {
@@ -297,7 +320,9 @@ func TestServer_StopLongStream(t *testing.T) {
 			if err := stream.Send(&testgrpc.StreamingOutputCallResponse{}); err != nil {
 				return err
 			}
+
 			<-stream.Context().Done()
+
 			return stream.Context().Err()
 		},
 	}
@@ -310,8 +335,11 @@ func TestServer_StopLongStream(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+
 	start := time.Now()
+
 	require.NoError(t, s.Stop(ctx))
+
 	elapsed := time.Since(start)
 	assert.GreaterOrEqual(t, elapsed, 100*time.Millisecond)
 	assert.Less(t, elapsed, 2*time.Second)
@@ -327,6 +355,7 @@ func TestServer_StopHandlerIgnoresContext(t *testing.T) {
 		unaryCall: func(context.Context, *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
 			close(started)
 			<-release
+
 			return &testgrpc.SimpleResponse{}, nil
 		},
 	}
@@ -334,14 +363,18 @@ func TestServer_StopHandlerIgnoresContext(t *testing.T) {
 	s, conn := startServer(t, svc, Config{ShutdownTimeout: 50 * time.Millisecond}, recorderLogger(rec))
 
 	callDone := make(chan struct{})
+
 	go func() {
 		defer close(callDone)
+
 		_, _ = testgrpc.NewTestServiceClient(conn).UnaryCall(context.Background(), &testgrpc.SimpleRequest{})
 	}()
+
 	<-started
 
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
+
 	start := time.Now()
 	err := s.Stop(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -351,11 +384,13 @@ func TestServer_StopHandlerIgnoresContext(t *testing.T) {
 
 	close(release)
 	<-callDone
+
 	select {
 	case <-s.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("Done is open after the handler returned")
 	}
+
 	require.NoError(t, s.Stop(t.Context()))
 }
 
@@ -374,6 +409,7 @@ func TestServer_StopCanceledContext(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Done is open after the forced stop")
 	}
+
 	require.NoError(t, s.Stop(t.Context()))
 }
 
@@ -384,6 +420,7 @@ func TestServer_StopContextEndsDuringDrain(t *testing.T) {
 		unaryCall: func(context.Context, *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
 			close(started)
 			<-release
+
 			return &testgrpc.SimpleResponse{}, nil
 		},
 	}
@@ -391,15 +428,20 @@ func TestServer_StopContextEndsDuringDrain(t *testing.T) {
 	s, conn := startServer(t, svc, Config{ShutdownTimeout: time.Minute}, recorderLogger(rec))
 
 	callDone := make(chan struct{})
+
 	go func() {
 		defer close(callDone)
+
 		_, _ = testgrpc.NewTestServiceClient(conn).UnaryCall(context.Background(), &testgrpc.SimpleRequest{})
 	}()
+
 	<-started
 
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
+
 	start := time.Now()
+
 	require.ErrorIs(t, s.Stop(ctx), context.DeadlineExceeded)
 	require.Less(t, time.Since(start), time.Second)
 	require.True(t, hasRecord(rec, logging.LevelWarn, "stop canceled before graceful stop finished; forcing stop"))
@@ -408,11 +450,13 @@ func TestServer_StopContextEndsDuringDrain(t *testing.T) {
 	// The handler still runs, so a later Stop waits for it within its own ctx.
 	ctx2, cancel2 := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel2()
+
 	require.ErrorIs(t, s.Stop(ctx2), context.DeadlineExceeded)
 
 	close(release)
 	<-callDone
 	require.NoError(t, s.Stop(t.Context()))
+
 	select {
 	case <-s.Done():
 	default:
@@ -431,6 +475,7 @@ func TestServer_UnexpectedServeError(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Done is open after the listener closed")
 	}
+
 	require.Error(t, s.Err())
 	require.True(t, hasRecord(rec, logging.LevelError, "serv"))
 }
@@ -528,6 +573,7 @@ func TestServer_Reflection(t *testing.T) {
 			resp, err := stream.Recv()
 			require.Equal(t, tt.wantCode, status.Code(err), "error: %v", err)
 			require.NoError(t, stream.CloseSend())
+
 			if tt.wantCode != codes.OK {
 				return
 			}
@@ -536,6 +582,7 @@ func TestServer_Reflection(t *testing.T) {
 			for _, svc := range resp.GetListServicesResponse().GetService() {
 				names = append(names, svc.GetName())
 			}
+
 			require.Contains(t, names, "grpc.testing.TestService")
 		})
 	}
@@ -554,6 +601,7 @@ func TestServer_Health(t *testing.T) {
 				return true
 			}
 		}
+
 		return false
 	}, 5*time.Second, 10*time.Millisecond)
 }

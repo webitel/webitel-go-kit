@@ -121,8 +121,10 @@ func TestNew_Validation(t *testing.T) {
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				require.Nil(t, s)
+
 				return
 			}
+
 			require.NoError(t, err)
 			require.NotNil(t, s)
 			require.NoError(t, s.Stop(t.Context()))

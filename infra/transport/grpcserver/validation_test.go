@@ -45,6 +45,7 @@ func startValidateServer(t *testing.T, opts ...Option) testvalidatev1.TestValida
 	testvalidatev1.RegisterTestValidateServiceServer(s, validateService{})
 	require.NoError(t, s.Start(t.Context()))
 	t.Cleanup(func() { _ = s.Stop(context.Background()) })
+
 	return testvalidatev1.NewTestValidateServiceClient(dial(t, s, insecure.NewCredentials()))
 }
 
@@ -97,6 +98,7 @@ func TestValidation(t *testing.T) {
 	unary := func(msg string) func(context.Context, testvalidatev1.TestValidateServiceClient) error {
 		return func(ctx context.Context, c testvalidatev1.TestValidateServiceClient) error {
 			_, err := c.Send(ctx, &testvalidatev1.SendRequest{Message: msg})
+
 			return err
 		}
 	}
@@ -106,7 +108,9 @@ func TestValidation(t *testing.T) {
 			if err != nil {
 				return err
 			}
+
 			_, err = s.Recv()
+
 			return err
 		}
 	}
@@ -129,11 +133,14 @@ func TestValidation(t *testing.T) {
 			rec.Reset()
 
 			err := tt.call(t.Context(), c)
+
 			st := status.Convert(err)
 			if !tt.wantInval {
 				require.Equal(t, tt.wantErr, err)
+
 				return
 			}
+
 			require.Equal(t, codes.InvalidArgument, st.Code(), "error: %v", err)
 			e := errors.FromStatus(st)
 			assert.Equal(t, IDBadArgs, errors.ID(e))

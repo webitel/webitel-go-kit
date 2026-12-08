@@ -32,6 +32,7 @@ func unaryRecovery(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handle
 			resp, err = nil, recovered(v)
 		}
 	}()
+
 	return handler(ctx, req)
 }
 
@@ -41,6 +42,7 @@ func streamRecovery(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, han
 			err = recovered(v)
 		}
 	}()
+
 	return handler(srv, ss)
 }
 

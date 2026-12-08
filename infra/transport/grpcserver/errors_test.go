@@ -21,6 +21,7 @@ import (
 
 func TestErrorsInterceptor(t *testing.T) {
 	const internalMsg = `{"id":"api.process.internal","detail":"internal error","code":500,"status":"Internal Server Error"}`
+
 	pqErr := func() error {
 		return errors.Wrap(stderrors.New("pq: relation users does not exist"), errors.WithCode(codes.Internal))
 	}
@@ -104,6 +105,7 @@ func TestErrorsInterceptor_WrappedOutside(t *testing.T) {
 		if err != nil {
 			return nil, fmt.Errorf("x: %w", err)
 		}
+
 		return resp, nil
 	})
 	_, conn := startServer(t, svc, Config{}, WithServerOptions(wrap))
@@ -120,6 +122,7 @@ func TestErrorsInterceptor_WrappedOutside(t *testing.T) {
 // unaryCall calls UnaryCall and returns its error.
 func unaryCall(ctx context.Context, c testgrpc.TestServiceClient) error {
 	_, err := c.UnaryCall(ctx, &testgrpc.SimpleRequest{})
+
 	return err
 }
 
@@ -130,7 +133,9 @@ func streamCall(ctx context.Context, c testgrpc.TestServiceClient) error {
 	if err != nil {
 		return err
 	}
+
 	_, err = stream.Recv()
+
 	return err
 }
 
@@ -141,11 +146,13 @@ func exceptionAttr(span tracetest.SpanStub, key attribute.Key) string {
 		if ev.Name != semconv.ExceptionEventName {
 			continue
 		}
+
 		for _, kv := range ev.Attributes {
 			if kv.Key == key {
 				return kv.Value.AsString()
 			}
 		}
 	}
+
 	return ""
 }

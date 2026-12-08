@@ -23,6 +23,7 @@ import (
 // contextStream is a server stream that only has a context.
 type contextStream struct {
 	grpc.ServerStream
+
 	ctx context.Context
 }
 
@@ -121,17 +122,22 @@ func TestClientIP(t *testing.T) {
 			if tt.peer != nil {
 				ctx = peer.NewContext(ctx, tt.peer)
 			}
+
 			if tt.md != nil {
 				ctx = metadata.NewIncomingContext(ctx, tt.md)
 			}
 
-			var got netip.Addr
-			var ok bool
-			var md metadata.MD
+			var (
+				got netip.Addr
+				ok  bool
+				md  metadata.MD
+			)
+
 			_, err := unaryRealIP(trusted)(ctx, nil, &grpc.UnaryServerInfo{FullMethod: "/pkg.S/M"},
 				func(ctx context.Context, _ any) (any, error) {
 					got, ok = ClientIP(ctx)
 					md, _ = metadata.FromIncomingContext(ctx)
+
 					return nil, nil
 				})
 			require.NoError(t, err)
@@ -144,6 +150,7 @@ func TestClientIP(t *testing.T) {
 				func(_ any, ss grpc.ServerStream) error {
 					got, ok = ClientIP(ss.Context())
 					md, _ = metadata.FromIncomingContext(ss.Context())
+
 					return nil
 				})
 			require.NoError(t, err)
@@ -160,6 +167,7 @@ func TestVerifiedPeer(t *testing.T) {
 	_, clientCertFile, clientKeyFile := ca.Write(t, t.TempDir(), "im-gateway")
 	clientCert, err := tls.LoadX509KeyPair(clientCertFile, clientKeyFile)
 	require.NoError(t, err)
+
 	tlsCfg := Config{
 		TLS: TLS{Enabled: true, CA: caFile, Cert: certFile, Key: keyFile, ClientAuth: ClientCertVerifyIfGiven},
 	}
@@ -188,11 +196,15 @@ func TestVerifiedPeer(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var cert *x509.Certificate
-			var ok bool
+			var (
+				cert *x509.Certificate
+				ok   bool
+			)
+
 			svc := &testService{
 				unaryCall: func(ctx context.Context, _ *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
 					cert, ok = VerifiedPeer(ctx)
+
 					return &testgrpc.SimpleResponse{}, nil
 				},
 			}
@@ -200,11 +212,14 @@ func TestVerifiedPeer(t *testing.T) {
 			conn := dial(t, s, tt.creds)
 
 			require.NoError(t, unaryCall(t.Context(), testgrpc.NewTestServiceClient(conn)))
+
 			if tt.wantNames == nil {
 				assert.False(t, ok)
 				assert.Nil(t, cert)
+
 				return
 			}
+
 			require.True(t, ok)
 			assert.Equal(t, tt.wantNames, cert.DNSNames)
 		})

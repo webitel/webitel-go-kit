@@ -36,6 +36,7 @@ func TestCheck(t *testing.T) {
 			name: "CA and key pair",
 			files: func(t *testing.T, dir string) Files {
 				caFile, certFile, keyFile := tlstest.NewCA(t).Write(t, dir, "svc")
+
 				return Files{CA: caFile, Cert: certFile, Key: keyFile}
 			},
 		},
@@ -43,6 +44,7 @@ func TestCheck(t *testing.T) {
 			name: "CA only",
 			files: func(t *testing.T, dir string) Files {
 				caFile, _, _ := tlstest.NewCA(t).Write(t, dir, "svc")
+
 				return Files{CA: caFile}
 			},
 		},
@@ -55,6 +57,7 @@ func TestCheck(t *testing.T) {
 			name: "cert without key",
 			files: func(t *testing.T, dir string) Files {
 				_, certFile, _ := tlstest.NewCA(t).Write(t, dir, "svc")
+
 				return Files{Cert: certFile}
 			},
 			wantErr: "together",
@@ -65,6 +68,7 @@ func TestCheck(t *testing.T) {
 				_, certFile, keyFile := tlstest.NewCA(t).Write(t, dir, "svc")
 				other := filepath.Join(t.TempDir(), "key.pem")
 				require.NoError(t, os.Rename(keyFile, other))
+
 				return Files{Cert: certFile, Key: other}
 			},
 			wantErr: "one directory",
@@ -74,6 +78,7 @@ func TestCheck(t *testing.T) {
 			files: func(t *testing.T, dir string) Files {
 				_, certFile, keyFile := tlstest.NewCA(t).Write(t, dir, "svc")
 				require.NoError(t, os.WriteFile(certFile, []byte("garbage"), 0o600))
+
 				return Files{Cert: certFile, Key: keyFile}
 			},
 			wantErr: "key pair",
@@ -83,6 +88,7 @@ func TestCheck(t *testing.T) {
 			files: func(t *testing.T, dir string) Files {
 				caFile := filepath.Join(dir, "ca.pem")
 				require.NoError(t, os.WriteFile(caFile, []byte("not a cert"), 0o600))
+
 				return Files{CA: caFile}
 			},
 			wantErr: "no certificates",
@@ -100,8 +106,10 @@ func TestCheck(t *testing.T) {
 			err := Check(tt.files(t, t.TempDir()))
 			if tt.wantErr == "" {
 				require.NoError(t, err)
+
 				return
 			}
+
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
@@ -125,7 +133,9 @@ func TestProviderReload(t *testing.T) {
 	require.Eventually(t, func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
+
 		km, err := p.KeyMaterial(ctx)
+
 		return err == nil && km.Certs[0].Leaf.SerialNumber.String() == want
 	}, 2*time.Second, 10*time.Millisecond)
 }
@@ -151,6 +161,7 @@ func TestProviderKeepsLastGoodPair(t *testing.T) {
 
 	replaceFile(t, caFile, []byte("garbage"))
 	time.Sleep(5 * refresh)
+
 	km := keyMaterial(t, p)
 	_, err = km.Certs[0].Leaf.Verify(x509.VerifyOptions{
 		Roots:     km.Roots,
@@ -212,12 +223,14 @@ func TestHandshake(t *testing.T) {
 			if tt.clientIdentity {
 				files.Cert, files.Key = clientCert, clientKey
 			}
+
 			clientProvider, err := NewProvider(files)
 			require.NoError(t, err)
 			t.Cleanup(clientProvider.Close)
 
 			clientCreds, err := ClientCredentials(clientProvider, tt.clientIdentity)
 			require.NoError(t, err)
+
 			serverCreds := credentials.NewTLS(&tls.Config{
 				GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 					return ServerConfig(hello.Context(), serverProvider, tt.auth)
@@ -227,8 +240,10 @@ func TestHandshake(t *testing.T) {
 			err = handshake(t, serverCreds, clientCreds, tt.authority)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
+
 				return
 			}
+
 			require.NoError(t, err)
 		})
 	}
@@ -242,21 +257,26 @@ func handshake(t *testing.T, server, client credentials.TransportCredentials, au
 
 	serverConn, clientConn := net.Pipe()
 	serverErr := make(chan error, 1)
+
 	go func() {
 		defer serverConn.Close()
+
 		conn, _, err := server.ServerHandshake(serverConn)
 		if err == nil {
 			_, err = conn.Write([]byte{1})
 		}
+
 		serverErr <- err
 	}()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+
 	conn, _, err := client.ClientHandshake(ctx, authority, clientConn)
 	if err == nil {
 		_, err = io.ReadFull(conn, make([]byte, 1))
 	}
+
 	clientConn.Close()
 
 	return errors.Join(err, <-serverErr)
@@ -267,9 +287,11 @@ func keyMaterial(t *testing.T, p certprovider.Provider) *certprovider.KeyMateria
 
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
+
 	km, err := p.KeyMaterial(ctx)
 	require.NoError(t, err)
 	require.Len(t, km.Certs, 1)
+
 	return km
 }
 
@@ -286,6 +308,7 @@ func leafSerial(t *testing.T, certFile string) string {
 	require.NotNil(t, block)
 	cert, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
+
 	return cert.SerialNumber.String()
 }
 
@@ -294,6 +317,7 @@ func readFile(t *testing.T, name string) []byte {
 
 	data, err := os.ReadFile(name)
 	require.NoError(t, err)
+
 	return data
 }
 

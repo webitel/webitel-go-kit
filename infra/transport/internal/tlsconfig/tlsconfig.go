@@ -38,26 +38,32 @@ func Check(f Files) error {
 	if f.CA == "" && f.Cert == "" && f.Key == "" {
 		return errors.New("tlsconfig: no files")
 	}
+
 	if (f.Cert == "") != (f.Key == "") {
 		return errors.New("tlsconfig: cert and key must be set together")
 	}
+
 	if f.Cert != "" {
 		if filepath.Dir(f.Cert) != filepath.Dir(f.Key) {
 			return errors.New("tlsconfig: cert and key must be in one directory")
 		}
+
 		if _, err := tls.LoadX509KeyPair(f.Cert, f.Key); err != nil {
 			return fmt.Errorf("tlsconfig: load key pair: %w", err)
 		}
 	}
+
 	if f.CA != "" {
 		pem, err := os.ReadFile(f.CA)
 		if err != nil {
 			return fmt.Errorf("tlsconfig: read CA: %w", err)
 		}
+
 		if !x509.NewCertPool().AppendCertsFromPEM(pem) {
 			return fmt.Errorf("tlsconfig: CA file %s has no certificates", f.CA)
 		}
 	}
+
 	return nil
 }
 
@@ -78,6 +84,7 @@ func newProvider(f Files, refresh time.Duration) (certprovider.Provider, error) 
 	if err != nil {
 		return nil, fmt.Errorf("tlsconfig: %w", err)
 	}
+
 	return p, nil
 }
 
@@ -89,6 +96,7 @@ func ServerConfig(ctx context.Context, p certprovider.Provider, auth tls.ClientA
 	if err != nil {
 		return nil, fmt.Errorf("tlsconfig: get key material: %w", err)
 	}
+
 	return &tls.Config{
 		Certificates: km.Certs,
 		ClientCAs:    km.Roots,
@@ -112,9 +120,11 @@ func ClientCredentials(p certprovider.Provider, identity bool) (credentials.Tran
 	if identity {
 		opts.IdentityOptions = advancedtls.IdentityCertificateOptions{IdentityProvider: p}
 	}
+
 	creds, err := advancedtls.NewClientCreds(opts)
 	if err != nil {
 		return nil, fmt.Errorf("tlsconfig: %w", err)
 	}
+
 	return creds, nil
 }

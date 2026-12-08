@@ -37,10 +37,12 @@ func NewCA(t testing.TB) *CA {
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
+
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		t.Fatalf("tlstest: create CA certificate: %v", err)
 	}
+
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
 		t.Fatalf("tlstest: parse CA certificate: %v", err)
@@ -57,6 +59,7 @@ func NewCA(t testing.TB) *CA {
 func (ca *CA) Pool() *x509.CertPool {
 	pool := x509.NewCertPool()
 	pool.AddCert(ca.cert)
+
 	return pool
 }
 
@@ -76,10 +79,12 @@ func (ca *CA) Write(t testing.TB, dir string, dnsNames ...string) (caFile, certF
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 	}
+
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
 		t.Fatalf("tlstest: create leaf certificate: %v", err)
 	}
+
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		t.Fatalf("tlstest: marshal leaf key: %v", err)
@@ -88,6 +93,7 @@ func (ca *CA) Write(t testing.TB, dir string, dnsNames ...string) (caFile, certF
 	caFile = filepath.Join(dir, "ca.pem")
 	certFile = filepath.Join(dir, "cert.pem")
 	keyFile = filepath.Join(dir, "key.pem")
+
 	writeFile(t, caFile, ca.certPEM)
 	writeFile(t, certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	writeFile(t, keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
@@ -102,6 +108,7 @@ func newKey(t testing.TB) *ecdsa.PrivateKey {
 	if err != nil {
 		t.Fatalf("tlstest: generate key: %v", err)
 	}
+
 	return key
 }
 
@@ -112,6 +119,7 @@ func newSerial(t testing.TB) *big.Int {
 	if err != nil {
 		t.Fatalf("tlstest: generate serial number: %v", err)
 	}
+
 	return serial
 }
 

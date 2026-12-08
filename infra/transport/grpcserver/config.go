@@ -78,12 +78,15 @@ func (c Config) withDefaults() Config {
 	if c.MaxRecvMsgSize == 0 {
 		c.MaxRecvMsgSize = defaultMaxMsgSize
 	}
+
 	if c.MaxSendMsgSize == 0 {
 		c.MaxSendMsgSize = defaultMaxMsgSize
 	}
+
 	if c.ShutdownTimeout == 0 {
 		c.ShutdownTimeout = defaultShutdownTimeout
 	}
+
 	return c
 }
 
@@ -92,35 +95,45 @@ func (c Config) validate() error {
 	if c.Addr == "" {
 		return errors.New("grpcserver: Config.Addr is required")
 	}
+
 	if c.Advertise != "" {
 		if err := checkHostPort(c.Advertise); err != nil {
 			return fmt.Errorf("grpcserver: Config.Advertise: %w", err)
 		}
 	}
+
 	if c.MaxRecvMsgSize < 0 {
 		return errors.New("grpcserver: Config.MaxRecvMsgSize must not be negative")
 	}
+
 	if c.MaxSendMsgSize < 0 {
 		return errors.New("grpcserver: Config.MaxSendMsgSize must not be negative")
 	}
+
 	if c.ShutdownTimeout < 0 {
 		return errors.New("grpcserver: Config.ShutdownTimeout must not be negative")
 	}
+
 	if c.TLS.ClientAuth > ClientCertRequire {
 		return fmt.Errorf("grpcserver: unknown Config.TLS.ClientAuth %d", c.TLS.ClientAuth)
 	}
+
 	if !c.TLS.Enabled {
 		return nil
 	}
+
 	if c.TLS.Cert == "" || c.TLS.Key == "" {
 		return errors.New("grpcserver: Config.TLS.Cert and Config.TLS.Key are required with TLS enabled")
 	}
+
 	if c.TLS.CA == "" && c.TLS.ClientAuth != ClientCertNone {
 		return errors.New("grpcserver: Config.TLS.CA is required to verify client certificates")
 	}
+
 	if err := tlsconfig.Check(c.TLS.files()); err != nil {
 		return fmt.Errorf("grpcserver: %w", err)
 	}
+
 	return nil
 }
 
@@ -135,11 +148,14 @@ func checkHostPort(addr string) error {
 	if err != nil {
 		return err
 	}
+
 	if host == "" {
 		return fmt.Errorf("address %s: missing host", addr)
 	}
+
 	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
 		return fmt.Errorf("address %s: invalid port", addr)
 	}
+
 	return nil
 }

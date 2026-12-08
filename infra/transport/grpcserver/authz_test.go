@@ -91,8 +91,10 @@ func TestAuthz(t *testing.T) {
 			_, cert, key := ca.Write(t, t.TempDir(), dnsName)
 			pair, err := tls.LoadX509KeyPair(cert, key)
 			require.NoError(t, err)
+
 			cfg.Certificates = []tls.Certificate{pair}
 		}
+
 		return credentials.NewTLS(cfg)
 	}
 	gateway, delivery, anonymous := clientCreds("im-gateway"), clientCreds("im-delivery"), clientCreds("")
@@ -108,6 +110,7 @@ func TestAuthz(t *testing.T) {
 	}
 	empty := func(ctx context.Context, conn *grpc.ClientConn) error {
 		_, err := testgrpc.NewTestServiceClient(conn).EmptyCall(ctx, &testgrpc.Empty{})
+
 		return err
 	}
 	stream := func(ctx context.Context, conn *grpc.ClientConn) error {
@@ -115,10 +118,12 @@ func TestAuthz(t *testing.T) {
 	}
 	unimplemented := func(ctx context.Context, conn *grpc.ClientConn) error {
 		_, err := testgrpc.NewTestServiceClient(conn).UnimplementedCall(ctx, &testgrpc.Empty{})
+
 		return err
 	}
 	healthCall := func(ctx context.Context, conn *grpc.ClientConn) error {
 		_, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+
 		return err
 	}
 	reflectionCall := func(ctx context.Context, conn *grpc.ClientConn) error {
@@ -126,12 +131,15 @@ func TestAuthz(t *testing.T) {
 		if err != nil {
 			return err
 		}
+
 		if err := s.Send(&rpb.ServerReflectionRequest{
 			MessageRequest: &rpb.ServerReflectionRequest_ListServices{},
 		}); err != nil {
 			return err
 		}
+
 		_, err = s.Recv()
+
 		return err
 	}
 
@@ -279,6 +287,7 @@ func TestAuthz(t *testing.T) {
 			err = tt.call(t.Context(), dial(t, s, tt.creds))
 			st := status.Convert(err)
 			require.Equal(t, tt.wantCode, st.Code(), "error: %v", err)
+
 			if tt.wantMsg != "" {
 				require.JSONEq(t, tt.wantMsg, st.Message())
 			}
@@ -531,8 +540,10 @@ func TestNew_Authz(t *testing.T) {
 			s, err := New(tt.cfg, append([]Option{WithoutAuth()}, tt.opts...)...)
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
+
 				return
 			}
+
 			require.NoError(t, err)
 			require.NoError(t, s.Stop(t.Context()))
 		})

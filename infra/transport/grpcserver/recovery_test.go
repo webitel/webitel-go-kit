@@ -34,6 +34,7 @@ func TestRecovery(t *testing.T) {
 				return &testService{
 					unaryCall: func(context.Context, *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
 						panicOnce()
+
 						return &testgrpc.SimpleResponse{}, nil
 					},
 				}
@@ -47,6 +48,7 @@ func TestRecovery(t *testing.T) {
 				return &testService{
 					streamingOutputCall: func(_ *testgrpc.StreamingOutputCallRequest, stream grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
 						panicOnce()
+
 						return stream.Send(&testgrpc.StreamingOutputCallResponse{})
 					},
 				}
@@ -59,6 +61,7 @@ func TestRecovery(t *testing.T) {
 			opts: func(panicOnce func()) []Option {
 				return []Option{WithUnaryInterceptors(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 					panicOnce()
+
 					return handler(ctx, req)
 				})}
 			},
@@ -68,23 +71,30 @@ func TestRecovery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var panicked atomic.Bool
+
 			panicOnce := func() {
 				if !panicked.Swap(true) {
 					panic("secret panic value")
 				}
 			}
+
 			svc := &testService{}
 			if tt.svc != nil {
 				svc = tt.svc(panicOnce)
 			}
+
 			exp := recordSpans(t)
 			rec := logtest.NewRecorder()
+
 			opts := []Option{debugLogger(rec)}
 			if tt.opts != nil {
 				opts = append(opts, tt.opts(panicOnce)...)
 			}
+
 			_, conn := startServer(t, svc, Config{}, opts...)
+
 			rec.Reset()
+
 			client := testgrpc.NewTestServiceClient(conn)
 
 			err := tt.call(t.Context(), client)

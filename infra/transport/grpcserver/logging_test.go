@@ -92,12 +92,14 @@ func TestLoggingInterceptor(t *testing.T) {
 					if tt.handlerErr != nil {
 						return nil, tt.handlerErr
 					}
+
 					return &testgrpc.SimpleResponse{}, nil
 				},
 				streamingOutputCall: func(_ *testgrpc.StreamingOutputCallRequest, stream grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
 					if tt.handlerErr != nil {
 						return tt.handlerErr
 					}
+
 					return stream.Send(&testgrpc.StreamingOutputCallResponse{})
 				},
 			}
@@ -116,6 +118,7 @@ func TestLoggingInterceptor(t *testing.T) {
 			assert.Equal(t, tt.wantMethod, recordAttr(r, "grpc.method").AsString())
 			assert.Equal(t, tt.wantCode.String(), recordAttr(r, "grpc.status").AsString())
 			assert.Equal(t, attribute.INT64, recordAttr(r, "duration").Type())
+
 			if tt.wantErr != "" {
 				assert.Contains(t, recordAttr(r, "error").Emit(), tt.wantErr)
 			}
@@ -127,6 +130,7 @@ func TestLoggingInterceptor_TraceID(t *testing.T) {
 	const traceID = "0af7651916cd43dd8448eb211c80319c"
 
 	recordSpans(t)
+
 	rec := logtest.NewRecorder()
 	_, conn := startServer(t, &testService{}, Config{}, debugLogger(rec))
 	rec.Reset()
@@ -147,11 +151,13 @@ func debugLogger(rec *logtest.Recorder) Option {
 // componentRecords returns the records rec got from the server logger.
 func componentRecords(rec *logtest.Recorder) []logtest.Record {
 	var out []logtest.Record
+
 	for _, r := range rec.Records() {
 		if r.Scope.Name == string(Component) {
 			out = append(out, r)
 		}
 	}
+
 	return out
 }
 
@@ -163,5 +169,6 @@ func recordAttr(r logtest.Record, key attribute.Key) attribute.Value {
 			return kv.Value
 		}
 	}
+
 	return attribute.Value{}
 }

@@ -67,17 +67,21 @@ func authzRulesJSON(rules []AuthzRule) []authzRuleJSON {
 	if len(rules) == 0 {
 		return nil
 	}
+
 	out := make([]authzRuleJSON, 0, len(rules))
 	for _, r := range rules {
 		j := authzRuleJSON{Name: r.Name}
 		if len(r.Principals) > 0 {
 			j.Source = &authzSourceJSON{Principals: r.Principals}
 		}
+
 		if len(r.Methods) > 0 {
 			j.Request = &authzRequestJSON{Paths: r.Methods}
 		}
+
 		out = append(out, j)
 	}
+
 	return out
 }
 
@@ -87,17 +91,21 @@ func newAuthz(p AuthzPolicy, t TLS, serviceMethods []string) (*authz.StaticInter
 	if err := checkAuthzRules(p, t); err != nil {
 		return nil, fmt.Errorf("grpcserver: WithAuthzPolicy: %w", err)
 	}
+
 	if err := checkServiceRules(p, serviceMethods); err != nil {
 		return nil, fmt.Errorf("grpcserver: WithAuthzPolicy: %w", err)
 	}
+
 	policy, err := authzJSON(p)
 	if err != nil {
 		return nil, fmt.Errorf("grpcserver: WithAuthzPolicy: %w", err)
 	}
+
 	i, err := authz.NewStatic(string(policy))
 	if err != nil {
 		return nil, fmt.Errorf("grpcserver: WithAuthzPolicy: %w", err)
 	}
+
 	return i, nil
 }
 
@@ -112,17 +120,21 @@ func checkAuthzRules(p AuthzPolicy, t TLS) error {
 			if _, ok := names[r.Name]; ok {
 				return fmt.Errorf("rule name %q is used twice", r.Name)
 			}
+
 			names[r.Name] = struct{}{}
 		}
+
 		for _, m := range r.Methods {
 			if !isFullMethod(m) && !isServiceWildcard(m) {
 				return fmt.Errorf("rule %q: method %q is not \"/pkg.Service/Method\" or \"/pkg.Service/*\"", r.Name, m)
 			}
 		}
+
 		if len(r.Principals) > 0 && (!t.Enabled || t.ClientAuth == ClientCertNone) {
 			return fmt.Errorf("rule %q has Principals, which need TLS with client certificates", r.Name)
 		}
 	}
+
 	return nil
 }
 
@@ -136,6 +148,7 @@ func checkServiceRules(p AuthzPolicy, serviceMethods []string) error {
 			if !ruleCovers(r, m) {
 				continue
 			}
+
 			switch {
 			case len(r.Principals) == 0:
 				return fmt.Errorf("rule %q must list the principals that may call service method %q", r.Name, m)
@@ -146,6 +159,7 @@ func checkServiceRules(p AuthzPolicy, serviceMethods []string) error {
 			}
 		}
 	}
+
 	return nil
 }
 
@@ -155,13 +169,16 @@ func ruleCovers(r AuthzRule, m string) bool {
 	if len(r.Methods) == 0 {
 		return true
 	}
+
 	wildcard := m[:strings.LastIndex(m, "/")+1] + "*"
+
 	return slices.Contains(r.Methods, m) || slices.Contains(r.Methods, wildcard)
 }
 
 // isServiceWildcard reports whether m is "/pkg.Service/*".
 func isServiceWildcard(m string) bool {
 	svc, ok := strings.CutSuffix(m, "/*")
+
 	return ok && len(svc) > 1 && svc[0] == '/' && !strings.ContainsAny(svc[1:], "/*")
 }
 
@@ -170,6 +187,7 @@ func isServiceWildcard(m string) bool {
 // [WithAuthzPolicy].
 func (s *Server) authzInterceptors() (grpc.UnaryServerInterceptor, grpc.StreamServerInterceptor) {
 	m := authMatcher(nil)
+
 	return selector.UnaryServerInterceptor(s.policy.UnaryInterceptor, m),
 		selector.StreamServerInterceptor(s.policy.StreamInterceptor, m)
 }

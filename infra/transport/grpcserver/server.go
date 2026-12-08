@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/credentials/tls/certprovider"
-	_ "google.golang.org/grpc/encoding/gzip" // the server decompresses only registered compressors
 	"google.golang.org/grpc/experimental/opentelemetry"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
@@ -33,6 +32,8 @@ import (
 
 	"github.com/webitel/webitel-go-kit/infra/transport/grpcserver/internal/listener"
 	"github.com/webitel/webitel-go-kit/infra/transport/internal/tlsconfig"
+
+	_ "google.golang.org/grpc/encoding/gzip" // the server decompresses only registered compressors
 )
 
 // Component is the instrumentation scope of the server logs.
@@ -81,33 +82,43 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
+
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
+
 	if !o.auth.set {
 		return nil, errors.New("grpcserver: WithAuth or WithoutAuth is required")
 	}
+
 	if !o.auth.off && o.auth.fn == nil {
 		return nil, errors.New("grpcserver: WithAuth with nil AuthFunc")
 	}
+
 	if err := checkMethods("WithPublicMethods", o.publicMethods); err != nil {
 		return nil, err
 	}
+
 	if len(o.serviceMethods) > 0 && o.authz == nil {
 		return nil, errors.New("grpcserver: WithServiceMethods requires WithAuthzPolicy")
 	}
+
 	if err := checkMethods("WithServiceMethods", o.serviceMethods); err != nil {
 		return nil, err
 	}
+
 	for _, m := range o.serviceMethods {
 		if slices.Contains(o.publicMethods, m) {
 			return nil, fmt.Errorf("grpcserver: method %q is passed to both WithPublicMethods and WithServiceMethods", m)
 		}
 	}
+
 	if len(o.serviceMethods) > 0 && (!cfg.TLS.Enabled || cfg.TLS.ClientAuth == ClientCertNone) {
 		return nil, errors.New("grpcserver: WithServiceMethods requires TLS with client certificates")
 	}
+
 	var policy *authz.StaticInterceptor
+
 	if o.authz != nil {
 		var err error
 		if policy, err = newAuthz(*o.authz, cfg.TLS, o.serviceMethods); err != nil {
@@ -133,10 +144,12 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	} else {
 		s.log = o.logger.WithComponent(Component)
 	}
+
 	s.srv = grpc.NewServer(s.serverOptions()...)
 	if s.cfg.Reflection {
 		reflection.Register(s.srv)
 	}
+
 	return s, nil
 }
 
@@ -186,6 +199,7 @@ func (s *Server) serverOptions() []grpc.ServerOption {
 		}),
 		grpc.WaitForHandlers(true),
 	}
+
 	return append(opts, s.opts.serverOptions...)
 }
 
@@ -195,6 +209,7 @@ func (s *Server) interceptors() ([]grpc.UnaryServerInterceptor, []grpc.StreamSer
 	unary := []grpc.UnaryServerInterceptor{
 		unaryRealIP(s.cfg.TrustedProxies), s.unaryLogging, unaryErrors, unaryRecovery,
 	}
+
 	stream := []grpc.StreamServerInterceptor{
 		streamRealIP(s.cfg.TrustedProxies), s.streamLogging, streamErrors, streamRecovery,
 	}
@@ -203,16 +218,19 @@ func (s *Server) interceptors() ([]grpc.UnaryServerInterceptor, []grpc.StreamSer
 		unary = append(unary, unaryAuthz)
 		stream = append(stream, streamAuthz)
 	}
+
 	if !s.opts.auth.off {
 		authUnary, authStream := s.authInterceptors()
 		unary = append(unary, authUnary)
 		stream = append(stream, authStream)
 	}
+
 	unaryValidation, streamValidation := s.validationInterceptors()
 	unary = append(unary, unaryValidation)
 	stream = append(stream, streamValidation)
 	unary = append(unary, s.opts.unary...)
 	stream = append(stream, s.opts.stream...)
+
 	return unary, stream
 }
 
@@ -223,8 +241,10 @@ func (s *Server) configForClient(hello *tls.ClientHelloInfo) (*tls.Config, error
 	if p == nil {
 		return nil, errors.New("grpcserver: server is not running")
 	}
+
 	ctx, cancel := context.WithTimeout(hello.Context(), handshakeKeyTimeout)
 	defer cancel()
+
 	return tlsconfig.ServerConfig(ctx, *p, s.cfg.TLS.ClientAuth.tlsType())
 }
 
@@ -236,6 +256,7 @@ func (s *Server) RegisterService(desc *grpc.ServiceDesc, impl any) {
 	if s.started {
 		panic("grpcserver: RegisterService called after Start")
 	}
+
 	s.srv.RegisterService(desc, impl)
 }
 
@@ -257,36 +278,44 @@ func (s *Server) Start(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("grpcserver: %w", err)
 		}
+
 		s.provider.Store(&p)
 	}
 
 	ln, ok := listener.FromContext(ctx)
 	if !ok {
 		var err error
+
 		ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", s.cfg.Addr)
 		if err != nil {
 			s.closeProvider()
+
 			return fmt.Errorf("grpcserver: listen on %s: %w", s.cfg.Addr, err)
 		}
 	}
 
 	s.started = true
 	s.ln = ln
+
 	s.advertised, s.advertiseErr = s.advertiseAddr(ln)
 	if s.opts.health != nil {
 		s.opts.health.Critical(health.SystemGRPC, health.ListenerCheck(ln))
 	}
+
 	go s.serve(ln)
 
 	fields := []logging.Field{logging.Str("addr", ln.Addr().String())}
 	if s.advertiseErr == nil {
 		fields = append(fields, logging.Str("endpoint", s.scheme()+s.advertised))
 	}
+
 	s.log.InfoCtx(ctx, "grpc server started", fields...)
+
 	if s.advertiseErr == nil && isLoopback(s.advertised) {
 		s.log.WarnCtx(ctx, "advertise address is loopback; other hosts cannot reach the server; set Config.Advertise",
 			logging.Str("endpoint", s.scheme()+s.advertised))
 	}
+
 	return nil
 }
 
@@ -295,15 +324,19 @@ func (s *Server) advertiseAddr(ln net.Listener) (string, error) {
 	if s.cfg.Advertise != "" {
 		return s.cfg.Advertise, nil
 	}
+
 	tcp, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
 		return "", fmt.Errorf("listener address is %s, not TCP", ln.Addr().Network())
 	}
+
 	listen := tcp.AddrPort()
+
 	addr, err := advertise(netip.AddrPortFrom(listen.Addr().Unmap(), listen.Port()))
 	if err != nil {
 		return "", err
 	}
+
 	return addr.String(), nil
 }
 
@@ -311,6 +344,7 @@ func (s *Server) scheme() string {
 	if s.cfg.TLS.Enabled {
 		return "grpcs://"
 	}
+
 	return "grpc://"
 }
 
@@ -320,10 +354,13 @@ func isLoopback(addr string) bool {
 	if err != nil {
 		return false
 	}
+
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
+
 	ip, err := netip.ParseAddr(host)
+
 	return err == nil && ip.IsLoopback()
 }
 
@@ -337,6 +374,7 @@ func (s *Server) serve(ln net.Listener) {
 	if err == nil || errors.Is(err, grpc.ErrServerStopped) {
 		return
 	}
+
 	s.serveErr = err
 	s.log.ErrorCtx(context.Background(), "grpc server stopped serving unexpectedly", logging.Err(err))
 }
@@ -351,9 +389,11 @@ func (s *Server) Endpoint() (string, error) {
 	if !s.started {
 		return "", errors.New("grpcserver: Endpoint called before Start")
 	}
+
 	if s.advertiseErr != nil {
 		return "", fmt.Errorf("grpcserver: advertise address for %s: %w; set Config.Advertise", s.ln.Addr(), s.advertiseErr)
 	}
+
 	return s.scheme() + s.advertised, nil
 }
 
@@ -388,12 +428,16 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 
 	defer close(s.stopDone)
+
 	if !started {
 		s.srv.Stop()
 		close(s.done)
+
 		return nil
 	}
+
 	s.stopErr = s.stop(ctx)
+
 	return s.stopErr
 }
 
@@ -405,9 +449,11 @@ func (s *Server) waitStopped(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+
 	if s.stopErr == nil {
 		return nil
 	}
+
 	select {
 	case <-s.done:
 		return nil
@@ -418,6 +464,7 @@ func (s *Server) waitStopped(ctx context.Context) error {
 
 func (s *Server) stop(ctx context.Context) error {
 	graceful := make(chan struct{})
+
 	go func() {
 		s.srv.GracefulStop()
 		close(graceful)
@@ -425,20 +472,26 @@ func (s *Server) stop(ctx context.Context) error {
 
 	timer := time.NewTimer(s.cfg.ShutdownTimeout)
 	defer timer.Stop()
+
 	select {
 	case <-graceful:
 		<-s.done
+
 		return nil
 	case <-ctx.Done():
 		s.log.WarnCtx(ctx, "stop canceled before graceful stop finished; forcing stop", logging.Err(ctx.Err()))
+
 		go s.srv.Stop()
+
 		return ctx.Err()
 	case <-timer.C:
 	}
 
 	s.log.WarnCtx(ctx, "graceful stop timed out; forcing stop",
 		logging.Dur("shutdown_timeout", s.cfg.ShutdownTimeout))
+
 	forced := make(chan struct{})
+
 	go func() {
 		s.srv.Stop()
 		close(forced)
@@ -447,9 +500,11 @@ func (s *Server) stop(ctx context.Context) error {
 	select {
 	case <-forced:
 		<-s.done
+
 		return nil
 	case <-ctx.Done():
 		s.log.ErrorCtx(ctx, "handlers still running after forced stop", logging.Err(ctx.Err()))
+
 		return ctx.Err()
 	}
 }

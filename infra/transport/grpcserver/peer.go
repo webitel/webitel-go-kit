@@ -27,10 +27,12 @@ func VerifiedPeer(ctx context.Context) (*x509.Certificate, bool) {
 	if !ok {
 		return nil, false
 	}
+
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
 	if !ok || len(info.State.VerifiedChains) == 0 || len(info.State.VerifiedChains[0]) == 0 {
 		return nil, false
 	}
+
 	return info.State.VerifiedChains[0][0], true
 }
 
@@ -48,6 +50,7 @@ const (
 func unaryRealIP(trusted []netip.Prefix) grpc.UnaryServerInterceptor {
 	forwarded := realip.UnaryServerInterceptorOpts(realIPOptions(trusted, realip.XForwardedFor, realip.XRealIp)...)
 	xRealIP := realip.UnaryServerInterceptorOpts(realIPOptions(trusted, realip.XRealIp)...)
+
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		ipCtx, md, forwardedFor := realIPContext(ctx)
 		if md != nil {
@@ -56,9 +59,11 @@ func unaryRealIP(trusted []netip.Prefix) grpc.UnaryServerInterceptor {
 				return next(metadata.NewIncomingContext(ctx, md), req)
 			}
 		}
+
 		if forwardedFor {
 			return forwarded(ipCtx, req, info, handler)
 		}
+
 		return xRealIP(ipCtx, req, info, handler)
 	}
 }
@@ -67,6 +72,7 @@ func unaryRealIP(trusted []netip.Prefix) grpc.UnaryServerInterceptor {
 func streamRealIP(trusted []netip.Prefix) grpc.StreamServerInterceptor {
 	forwarded := realip.StreamServerInterceptorOpts(realIPOptions(trusted, realip.XForwardedFor, realip.XRealIp)...)
 	xRealIP := realip.StreamServerInterceptorOpts(realIPOptions(trusted, realip.XRealIp)...)
+
 	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		ipCtx, md, forwardedFor := realIPContext(ss.Context())
 		if md != nil {
@@ -79,9 +85,11 @@ func streamRealIP(trusted []netip.Prefix) grpc.StreamServerInterceptor {
 				})
 			}
 		}
+
 		if forwardedFor {
 			return forwarded(srv, ss, info, handler)
 		}
+
 		return xRealIP(srv, ss, info, handler)
 	}
 }
@@ -101,17 +109,22 @@ func realIPOptions(trusted []netip.Prefix, headers ...string) []realip.Option {
 // change. forwardedFor reports whether the call has X-Forwarded-For.
 func realIPContext(ctx context.Context) (ipCtx context.Context, md metadata.MD, forwardedFor bool) {
 	xff := metadata.ValueFromIncomingContext(ctx, headerForwardedFor)
+
 	xri := metadata.ValueFromIncomingContext(ctx, headerRealIP)
 	if len(xff) < 2 && len(xri) < 2 {
 		return ctx, nil, len(xff) > 0
 	}
+
 	md, _ = metadata.FromIncomingContext(ctx)
+
 	ipMD := md.Copy()
 	if len(xff) > 1 {
 		ipMD.Set(headerForwardedFor, strings.Join(xff, ","))
 	}
+
 	if len(xri) > 1 {
 		ipMD.Set(headerRealIP, xri[len(xri)-1])
 	}
+
 	return metadata.NewIncomingContext(ctx, ipMD), md, len(xff) > 0
 }
