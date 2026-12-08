@@ -21,11 +21,18 @@ type gatewayError struct {
 	Status string `json:"status"`
 }
 
+func (e gatewayError) isGateway() bool {
+	return (e.ID != "" || e.Detail != "") && (e.Code != 0 || e.Status != "")
+}
+
 // Status returns a gRPC status with the given code whose message is the
 // API Gateway error body: a JSON object with the error ID, the detail text,
 // the HTTP status code that corresponds to code and its text.
+//
+// The detail is sent to the client as is, so for server codes it must not
+// carry internal error text.
 func Status(code codes.Code, id, detail string) *status.Status {
-	httpCode := httpStatusFromCode(code)
+	httpCode := HTTPStatusFromCode(code)
 
 	text := http.StatusText(httpCode)
 	if httpCode == statusClientClosedRequest {
@@ -59,7 +66,7 @@ func FromStatus(st *status.Status) error {
 	wrappers := []Wrapper{WithCode(st.Code())}
 
 	var body gatewayError
-	if err := json.Unmarshal([]byte(msg), &body); err == nil && (body.ID != "" || body.Detail != "") {
+	if err := json.Unmarshal([]byte(msg), &body); err == nil && body.isGateway() {
 		msg = cmp.Or(body.Detail, body.ID)
 		if body.ID != "" {
 			wrappers = append(wrappers, WithID(body.ID))
@@ -69,9 +76,9 @@ func FromStatus(st *status.Status) error {
 	return New(msg, append(wrappers, WithCause(st.Err()))...)
 }
 
-// httpStatusFromCode converts a gRPC status code to an HTTP status code
+// HTTPStatusFromCode converts a gRPC status code to an HTTP status code
 // the same way grpc-gateway does.
-func httpStatusFromCode(code codes.Code) int {
+func HTTPStatusFromCode(code codes.Code) int {
 	switch code {
 	case codes.OK:
 		return http.StatusOK

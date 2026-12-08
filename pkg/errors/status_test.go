@@ -65,6 +65,38 @@ func TestStatusHTTPCode(t *testing.T) {
 	}
 }
 
+func TestHTTPStatusFromCode(t *testing.T) {
+	tests := []struct {
+		code codes.Code
+		want int
+	}{
+		{codes.OK, 200},
+		{codes.Canceled, 499},
+		{codes.Unknown, 500},
+		{codes.InvalidArgument, 400},
+		{codes.DeadlineExceeded, 504},
+		{codes.NotFound, 404},
+		{codes.AlreadyExists, 409},
+		{codes.PermissionDenied, 403},
+		{codes.Unauthenticated, 401},
+		{codes.ResourceExhausted, 429},
+		{codes.FailedPrecondition, 400},
+		{codes.Aborted, 409},
+		{codes.OutOfRange, 400},
+		{codes.Unimplemented, 501},
+		{codes.Internal, 500},
+		{codes.Unavailable, 503},
+		{codes.DataLoss, 500},
+		{codes.Code(99), 500},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.code.String(), func(t *testing.T) {
+			assert.Equal(t, tt.want, HTTPStatusFromCode(tt.code))
+		})
+	}
+}
+
 func TestFromStatus(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -94,6 +126,12 @@ func TestFromStatus(t *testing.T) {
 			st:       status.New(codes.InvalidArgument, `{"foo":"bar"}`),
 			wantCode: codes.InvalidArgument,
 			wantText: `{"foo":"bar"}`,
+		},
+		{
+			name:     "foreign json with id and message",
+			st:       status.New(codes.Internal, `{"id":"x","message":"y"}`),
+			wantCode: codes.Internal,
+			wantText: `{"id":"x","message":"y"}`,
 		},
 		{
 			name:     "json with id and empty detail",
