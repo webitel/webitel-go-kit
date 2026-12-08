@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,8 +17,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -721,14 +727,41 @@ func TestDial_EgressPropagation(t *testing.T) {
 	}
 }
 
+// enabled returns the metrics of names that set turns on. A nil set, which
+// means the default metrics, turns on none of them.
+func enabled(set *stats.MetricSet, names []string) []string {
+	if set == nil {
+		return nil
+	}
+
+	var out []string
+
+	for _, n := range names {
+		if set.Metrics()[n] {
+			out = append(out, n)
+		}
+	}
+
+	return out
+}
+
 func TestTelemetry(t *testing.T) {
 	tests := []struct {
-		name       string
-		egress     bool
-		wantMeter  bool
-		wantFields bool
+		name        string
+		isDiscovery bool
+		egress      bool
+		wantMeter   bool
+		wantFields  bool
+		wantMetrics []string
 	}{
 		{name: "internal", wantMeter: true, wantFields: true},
+		{
+			name:        "discovery",
+			isDiscovery: true,
+			wantMeter:   true,
+			wantFields:  true,
+			wantMetrics: append([]string{"grpc.client.call.duration"}, discoveryMetrics...),
+		},
 		{name: "egress", egress: true},
 	}
 	orig := otel.GetTextMapPropagator()
@@ -738,12 +771,173 @@ func TestTelemetry(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			o := telemetry(tt.egress)
+			o := telemetry(tt.isDiscovery, tt.egress)
 			assert.Equal(t, tt.wantMeter, o.MetricsOptions.MeterProvider != nil)
 			assert.Equal(t, tt.wantFields, len(o.TraceOptions.TextMapPropagator.Fields()) > 0)
 			assert.NotNil(t, o.TraceOptions.TracerProvider)
+			assert.Equal(t, tt.wantMetrics, enabled(o.MetricsOptions.Metrics,
+				append([]string{"grpc.client.call.duration"}, discoveryMetrics...)))
 		})
 	}
+}
+
+func recordMetrics(t *testing.T) *sdkmetric.ManualReader {
+	t.Helper()
+
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	orig := otel.GetMeterProvider()
+
+	otel.SetMeterProvider(mp)
+	t.Cleanup(func() {
+		otel.SetMeterProvider(orig)
+
+		_ = mp.Shutdown(context.Background())
+	})
+
+	return reader
+}
+
+func selectorMetric[N int64 | float64](t *testing.T, reader *sdkmetric.ManualReader, name string) []metricdata.DataPoint[N] {
+	t.Helper()
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != name {
+				continue
+			}
+
+			switch d := m.Data.(type) {
+			case metricdata.Sum[N]:
+				return d.DataPoints
+			case metricdata.Gauge[N]:
+				return d.DataPoints
+			}
+		}
+	}
+
+	return nil
+}
+
+func TestDial_SelectorMetrics(t *testing.T) {
+	reader := recordMetrics(t)
+
+	d := newFakeDiscovery()
+	d.updates <- []*discovery.ServiceInstance{
+		instance("a", startServer(t, &testService{})),
+		instance("b", startServer(t, &testService{})),
+	}
+
+	c := dialTest(t, "discovery:///svc", Config{}, WithDiscovery(d))
+
+	require.NoError(t, call(t.Context(), c))
+
+	err := call(discovery.ContextWithInstance(t.Context(), "gone"), c)
+	require.Equal(t, codes.Unavailable, status.Code(err))
+
+	failed := selectorMetric[int64](t, reader, "grpc.lb.selector.failed_picks")
+	require.Len(t, failed, 1)
+	assert.EqualValues(t, 1, failed[0].Value)
+
+	target, ok := failed[0].Attributes.Value("grpc.target")
+	require.True(t, ok)
+	assert.Equal(t, "discovery:///svc", target.AsString())
+
+	endpoints := selectorMetric[int64](t, reader, "grpc.lb.selector.endpoints")
+	require.Len(t, endpoints, 1)
+	assert.EqualValues(t, 2, endpoints[0].Value)
+
+	d.updates <- nil
+
+	require.Eventually(t, func() bool {
+		dp := selectorMetric[int64](t, reader, "grpc.lb.selector.endpoints")
+
+		return len(dp) == 1 && dp[0].Value == 0
+	}, 5*time.Second, 10*time.Millisecond, "an empty update is recorded")
+}
+
+func TestDial_EgressPolicyDisablesMetrics(t *testing.T) {
+	const callDuration = "grpc.client.call.duration"
+
+	addr := startServer(t, &testService{})
+	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+
+	tests := []struct {
+		name     string
+		opts     []Option
+		recorded bool
+	}{
+		{name: "without policy", recorded: true},
+		{name: "with policy", opts: []Option{WithEgressPolicy(allow)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := recordMetrics(t)
+			c := dialTest(t, "passthrough:///"+addr, Config{}, tt.opts...)
+
+			require.NoError(t, call(t.Context(), c))
+
+			var rm metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(t.Context(), &rm))
+
+			var got bool
+
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					got = got || m.Name == callDuration
+				}
+			}
+
+			assert.Equal(t, tt.recorded, got)
+		})
+	}
+}
+
+func TestDial_AttemptSpanInstance(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	orig := otel.GetTracerProvider()
+
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(orig)
+
+		_ = tp.Shutdown(context.Background())
+	})
+
+	addr := startServer(t, &testService{})
+
+	d := newFakeDiscovery()
+	d.updates <- []*discovery.ServiceInstance{instance("a", addr)}
+
+	c := dialTest(t, "discovery:///svc", Config{}, WithDiscovery(d))
+	require.NoError(t, call(t.Context(), c))
+
+	host, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+
+	var found bool
+
+	for _, span := range rec.Ended() {
+		if !strings.HasPrefix(span.Name(), "Attempt.") {
+			continue
+		}
+
+		found = true
+
+		got := map[string]attribute.Value{}
+		for _, kv := range span.Attributes() {
+			got[string(kv.Key)] = kv.Value
+		}
+
+		assert.Equal(t, host, got["server.address"].AsString())
+		assert.Equal(t, port, strconv.FormatInt(got["server.port"].AsInt64(), 10))
+	}
+
+	assert.True(t, found, "attempt span")
 }
 
 func TestEgressTarget(t *testing.T) {

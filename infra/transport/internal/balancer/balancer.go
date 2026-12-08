@@ -5,14 +5,21 @@ package balancer
 import (
 	"errors"
 	"math/rand/v2"
+	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
+	"go.opentelemetry.io/otel/attribute"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/balancer"
 	"google.golang.org/grpc/balancer/endpointsharding"
 	"google.golang.org/grpc/balancer/pickfirst"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
+	estats "google.golang.org/grpc/experimental/stats"
+	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
@@ -23,6 +30,28 @@ import (
 
 const Name = "selector_round_robin"
 
+var (
+	failedPicksMetric = estats.RegisterInt64Count(estats.MetricDescriptor{
+		Name:        "grpc.lb.selector.failed_picks",
+		Description: "Number of picks that failed because no instance matches the selectors.",
+		Unit:        "{pick}",
+		Labels:      []string{"grpc.target"},
+		Default:     false,
+	})
+	endpointsMetric = estats.RegisterInt64Gauge(estats.MetricDescriptor{
+		Name:        "grpc.lb.selector.endpoints",
+		Description: "Number of endpoints of the last resolver update.",
+		Unit:        "{endpoint}",
+		Labels:      []string{"grpc.target"},
+		Default:     false,
+	})
+)
+
+const (
+	FailedPicksMetric = "grpc.lb.selector.failed_picks"
+	EndpointsMetric   = "grpc.lb.selector.endpoints"
+)
+
 func init() {
 	balancer.Register(builder{})
 }
@@ -32,7 +61,7 @@ type builder struct{}
 func (builder) Name() string { return Name }
 
 func (builder) Build(cc balancer.ClientConn, opts balancer.BuildOptions) balancer.Balancer {
-	b := &selectorBalancer{}
+	b := &selectorBalancer{cc: cc, target: opts.Target.String()}
 	childBuilder := balancer.Get(pickfirst.Name).Build
 	b.Balancer = endpointsharding.NewBalancer(&pickerConn{ClientConn: cc, b: b}, opts, childBuilder, endpointsharding.Options{})
 
@@ -42,6 +71,8 @@ func (builder) Build(cc balancer.ClientConn, opts balancer.BuildOptions) balance
 type selectorBalancer struct {
 	balancer.Balancer
 
+	cc       balancer.ClientConn
+	target   string
 	mu       sync.Mutex
 	selector discovery.Selector
 }
@@ -52,6 +83,8 @@ func (b *selectorBalancer) UpdateClientConnState(ccs balancer.ClientConnState) e
 	b.mu.Lock()
 	b.selector = sel
 	b.mu.Unlock()
+
+	b.cc.MetricsRecorder().RecordInt64Gauge(endpointsMetric, int64(len(ccs.ResolverState.Endpoints)), b.target)
 
 	// Enable the health listener in pickfirst children for client side health
 	// checks, as round_robin does.
@@ -77,10 +110,11 @@ type pickerConn struct {
 
 func (cc *pickerConn) UpdateState(state balancer.State) {
 	children := endpointsharding.ChildStatesFromPicker(state.Picker)
-	cc.ClientConn.UpdateState(balancer.State{
-		ConnectivityState: state.ConnectivityState,
-		Picker:            newPicker(children, cc.b.currentSelector()),
-	})
+	p := newPicker(children, cc.b.currentSelector())
+	p.metrics = cc.MetricsRecorder()
+	p.target = cc.b.target
+
+	cc.ClientConn.UpdateState(balancer.State{ConnectivityState: state.ConnectivityState, Picker: p})
 }
 
 type child struct {
@@ -88,6 +122,7 @@ type child struct {
 	state    connectivity.State
 	picker   balancer.Picker
 	exitIdle func()
+	attrs    []attribute.KeyValue
 }
 
 var errNoInstances = errors.New("balancer: no instances")
@@ -101,10 +136,13 @@ type picker struct {
 	ready, all    []*child
 	readySelected []*child
 	next          atomic.Uint32
+
+	metrics estats.MetricsRecorder
+	target  string
 }
 
 func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *picker {
-	p := &picker{selector: sel}
+	p := &picker{selector: sel, metrics: estats.UnimplementedMetricsRecorder{}}
 
 	for _, s := range states {
 		in, ok := childInstance(s)
@@ -114,6 +152,7 @@ func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *pi
 			state:    s.State.ConnectivityState,
 			picker:   s.State.Picker,
 			exitIdle: s.ExitIdle,
+			attrs:    endpointAttrs(s.Endpoint),
 		}
 
 		p.all = append(p.all, c)
@@ -143,8 +182,24 @@ func childInstance(s endpointsharding.ChildState) (*discovery.ServiceInstance, b
 	return &discovery.ServiceInstance{Endpoints: []string{addr}}, false
 }
 
-// apply narrows xs by ctxSel, if not nil, then by the picker selector, if
-// set.
+func endpointAttrs(e resolver.Endpoint) []attribute.KeyValue {
+	if len(e.Addresses) == 0 {
+		return nil
+	}
+
+	host, portStr, err := net.SplitHostPort(e.Addresses[0].Addr)
+	if err != nil {
+		return nil
+	}
+
+	attrs := []attribute.KeyValue{semconv.ServerAddress(host)}
+	if port, err := strconv.Atoi(portStr); err == nil {
+		attrs = append(attrs, semconv.ServerPort(port))
+	}
+
+	return attrs
+}
+
 func (p *picker) apply(ctxSel discovery.Selector, xs []*child) []*child {
 	if ctxSel == nil && p.selector == nil {
 		return xs
@@ -188,7 +243,16 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 	}
 
 	if len(cands) > 0 {
-		return cands[p.next.Add(1)%uint32(len(cands))].picker.Pick(info)
+		c := cands[p.next.Add(1)%uint32(len(cands))]
+
+		res, err := c.picker.Pick(info)
+		if err == nil {
+			if span := trace.SpanFromContext(info.Ctx); span.IsRecording() {
+				span.SetAttributes(c.attrs...)
+			}
+		}
+
+		return res, err
 	}
 
 	if len(p.all) == 0 {
@@ -198,6 +262,7 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 
 	known := p.apply(ctxSel, p.all)
 	if len(known) == 0 {
+		p.metrics.RecordInt64Count(failedPicksMetric, 1, p.target)
 		// A status error ends the call without waiting or retries.
 		return balancer.PickResult{}, status.Error(codes.Unavailable, "balancer: no instance matches the selectors")
 	}
