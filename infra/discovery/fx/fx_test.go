@@ -331,11 +331,10 @@ func TestModule_RegistersAfterGroupConstructor(t *testing.T) {
 			}
 
 			agent.onRegister = func() { record("register") }
-			// The provider may call the agent more than once per Deregister.
-			var once sync.Once
-
+			// The provider may call the agent more than once per Deregister,
+			// so every call is recorded and consecutive repeats are compacted.
 			agent.onDeregister = func() bool {
-				once.Do(func() { record("deregister") })
+				record("deregister")
 
 				return false
 			}
@@ -360,7 +359,7 @@ func TestModule_RegistersAfterGroupConstructor(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 
-			assert.Equal(t, []string{"listen", "register", "deregister", "stop"}, events)
+			assert.Equal(t, []string{"listen", "register", "deregister", "stop"}, slices.Compact(events))
 		})
 	}
 }
