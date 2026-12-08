@@ -277,9 +277,13 @@ func TestDial_TLS(t *testing.T) {
 	u, err := url.Parse(endpoint)
 	require.NoError(t, err)
 	target := "passthrough:///" + u.Host
+	d := newFakeDiscovery()
+	d.updates <- []*discovery.ServiceInstance{instance("a", u.Host)}
 
 	tests := []struct {
 		name     string
+		target   string
+		opts     []Option
 		tls      TLS
 		wantCode codes.Code
 	}{
@@ -294,6 +298,13 @@ func TestDial_TLS(t *testing.T) {
 			wantCode: codes.Unavailable,
 		},
 		{
+			name:     "server name is the discovery service name",
+			target:   "discovery:///storage",
+			opts:     []Option{WithDiscovery(d)},
+			tls:      TLS{Enabled: true, CA: caFile, Cert: certFile, Key: keyFile},
+			wantCode: codes.OK,
+		},
+		{
 			name:     "no client certificate",
 			tls:      TLS{Enabled: true, CA: caFile, ServerName: "storage"},
 			wantCode: codes.Unavailable,
@@ -301,7 +312,11 @@ func TestDial_TLS(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := dial(t, target, Config{TLS: tt.tls})
+			tgt := target
+			if tt.target != "" {
+				tgt = tt.target
+			}
+			c := dial(t, tgt, Config{TLS: tt.tls}, tt.opts...)
 			assert.Equal(t, tt.wantCode, status.Code(call(t.Context(), c)))
 		})
 	}
