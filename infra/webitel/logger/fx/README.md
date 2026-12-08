@@ -27,9 +27,6 @@ A service that shares one publisher between logger and fts lists both
 interfaces in `fx.As`; see the example in the README of
 [`ftsfx`](../../fts/fx/README.md).
 
-The client is created with `logger.New(p)` and no options; a service that
-needs options calls `logger.New` itself instead of using the module.
-
 Without `logger.Publisher` in the graph the application fails to start, and the
 error names the missing type.
 

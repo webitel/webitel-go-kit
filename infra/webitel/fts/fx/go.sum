@@ -15,8 +15,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/webitel/webitel-go-kit/infra/pubsub/rabbitmq v0.3.0 h1:KTjdrHgmxgWLdk1Kj05zHh4S3PNIfq8TKYM/1cdPd60=
 github.com/webitel/webitel-go-kit/infra/pubsub/rabbitmq v0.3.0/go.mod h1:YBdvznJ1vvTSIzQPemfLEPOH9+wkZAuOFZciDiG5Xog=
-github.com/webitel/webitel-go-kit/infra/webitel/fts v0.0.0-20261207160314-2a9c4110a983 h1:PL5McMZw7uuBkK4/hdj9qazsP1tRUy1bvn6tXc9Sklk=
-github.com/webitel/webitel-go-kit/infra/webitel/fts v0.0.0-20261207160314-2a9c4110a983/go.mod h1:bDqekObfKJJQUcN5bMw4fzjO6g0IzN67OrYRwfH13ak=
+github.com/webitel/webitel-go-kit/infra/webitel/fts v0.0.0-20261208114042-e4629fd39bc1 h1:MfJUV7RCRtTKjHN0N949A473pcQyrfBAlPB7YZyrcIU=
+github.com/webitel/webitel-go-kit/infra/webitel/fts v0.0.0-20261208114042-e4629fd39bc1/go.mod h1:bDqekObfKJJQUcN5bMw4fzjO6g0IzN67OrYRwfH13ak=
 github.com/webitel/webitel-go-kit/pkg/logging v0.1.1 h1:bjJoLlBYfqszYFLUuOPxu6XNkpUp5k4W0DpUkvi4Gvo=
 github.com/webitel/webitel-go-kit/pkg/logging v0.1.1/go.mod h1:pbc/NQTMSydE3VXzsYqa/WmmHnfqjPUfvQq9R4Dg5Lw=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=

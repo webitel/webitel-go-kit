@@ -6,7 +6,7 @@ require (
 	github.com/rabbitmq/amqp091-go v1.13.0
 	github.com/stretchr/testify v1.12.1
 	github.com/webitel/webitel-go-kit/infra/pubsub/rabbitmq v0.3.0
-	github.com/webitel/webitel-go-kit/infra/webitel/fts v0.0.0-20261207160314-2a9c4110a983
+	github.com/webitel/webitel-go-kit/infra/webitel/fts v0.0.0-20261208114042-e4629fd39bc1
 	go.uber.org/fx v1.24.0
 )
 

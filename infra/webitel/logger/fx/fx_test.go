@@ -41,10 +41,9 @@ func TestModule_ProvidesClient(t *testing.T) {
 	)
 	require.NoError(t, app.Err())
 
-	msg, err := logger.NewCreateMessage(1, "127.0.0.1", "5", map[string]any{"name": "a"})
-	require.NoError(t, err)
+	msg := logger.NewCreateMessage(1, "127.0.0.1", "5", map[string]any{"name": "a"})
 
-	_, err = c.Send(context.Background(), 1, "cases", msg)
+	_, err := c.Send(context.Background(), 1, "cases", msg)
 	require.NoError(t, err)
 	assert.Equal(t, "logger", pub.exchange)
 	assert.Equal(t, "logger.1.cases", pub.routingKey)
