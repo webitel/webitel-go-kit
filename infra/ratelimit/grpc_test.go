@@ -149,9 +149,12 @@ func TestGrpcResponse(t *testing.T) {
 	}
 
 	t.Run("no stream", func(t *testing.T) {
-		err := GrpcResponse(context.Background(), &Status{Limit: 1})
+		require.NoError(t, GrpcResponse(context.Background(), &Status{Limit: 1, Allowed: 1}))
+
+		res := &Status{Limit: 1, RetryAfter: time.Second}
+		err := GrpcResponse(context.Background(), res)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "ratelimit: set trailer")
+		assert.Equal(t, res.Err(), err)
 	})
 }
 

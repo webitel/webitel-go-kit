@@ -2,7 +2,6 @@ package ratelimit
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -146,9 +145,8 @@ func GrpcResponse(ctx context.Context, res *Status) error {
 	}
 
 	if len(trailer) > 0 {
-		if err := grpc.SetTrailer(ctx, metadata.Pairs(trailer...)); err != nil {
-			return fmt.Errorf("ratelimit: set trailer: %w", err)
-		}
+		// The metadata is informational, so a call without a server stream is not failed.
+		_ = grpc.SetTrailer(ctx, metadata.Pairs(trailer...))
 	}
 
 	return res.Err()
