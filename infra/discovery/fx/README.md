@@ -21,7 +21,6 @@ fx.New(
         Addr:      cfg.Consul.Addr,
         Name:      model.ServiceName,
         Version:   model.Version,
-        Endpoints: []string{"grpc://" + cfg.Service.Addr},
         Metadata: map[string]string{
             "commit":         model.Commit,
             "commitDate":     model.CommitDate,
@@ -35,9 +34,34 @@ fx.New(
 ```
 
 `Name` is required: the instance ID is built from it (`discovery.GenerateInstanceID`).
-The first endpoint is the address Consul checks. `Timeout` for Consul calls
+`ID` overrides it and is only for services that keep an instance ID stored elsewhere.
+The first endpoint is the address Consul checks; list it in `Config.Endpoints`
+to pin it. `Timeout` for Consul calls
 defaults to `DefaultTimeout` (30s). No separate `fx.Invoke` is needed to build
 the provider — the module does it itself.
+
+## Endpoints
+
+Servers add their URL through the `discovery.endpoints` fx group
+(`transportfx.Server` does it). The module resolves the functions of the group
+on start and appends the results to `Config.Endpoints` (optional, for static
+URLs): group endpoints follow the static ones, sorted, because fx shuffles the
+members of a group. Two endpoints with the same scheme, or none at all,
+fail the start. A function that returns an error fails the start
+and nothing is registered.
+
+```go
+fx.Provide(fx.Annotate(
+    func() discovery.Endpoint {
+        return func() (string, error) { return "grpc://10.0.0.7:9000", nil }
+    },
+    fx.ResultTags(`group:"discovery.endpoints"`),
+))
+```
+
+The instance is registered after the constructors of the group, so a server
+that starts listening in its own start hook is up before registration, and it is
+deregistered before that server stops.
 
 ## Readiness
 

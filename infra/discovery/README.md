@@ -118,7 +118,38 @@ for {
 
 ---
 
-### 3. Distributed Configuration (KV)
+### 3. Select Instances
+
+A `Selector` narrows the instances a call may go to. A selector never modifies
+its input and may return it, so do not modify the result in place.
+
+```go
+selector := discovery.All(
+    discovery.MinVersion("26.02.0"),
+    discovery.Prefer(discovery.Metadata("dc", localDC)),
+)
+```
+
+* `Match(f)`, `InstanceID(id)`, `Metadata(key, value)` keep matching instances.
+* `MinVersion("YY.MM.patch")` compares numbers, ignores a `-dev` or `+build`
+  suffix and drops instances with no or an unparsable version; an unparsable
+  minimum keeps nothing.
+* `All(s...)` applies selectors in order; `Prefer(s...)` takes the first
+  selector that keeps anything, or the input when none does.
+
+Pin a single call to one instance, for example to continue a session on the
+same node:
+
+```go
+ctx = discovery.ContextWithInstance(ctx, instanceID)
+```
+
+`ContextWithSelector` does the same with any selector; a second call narrows
+the first.
+
+---
+
+### 4. Distributed Configuration (KV)
 
 ```go
 if kv, ok := provider.(discovery.KVProvider); ok {
