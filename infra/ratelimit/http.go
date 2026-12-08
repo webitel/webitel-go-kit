@@ -1,12 +1,12 @@
 package ratelimit
 
 import (
-	// "net"
+	"encoding/json"
 	"net/http"
 	"strconv"
 
-	"github.com/webitel/webitel-go-kit/infra/errors"
-	"google.golang.org/protobuf/encoding/protojson"
+	"github.com/webitel/webitel-go-kit/pkg/errors"
+	"google.golang.org/grpc/codes"
 )
 
 // // HttpAddress [Value]
@@ -107,29 +107,36 @@ func HttpWriteStatus(w http.ResponseWriter, res *Status) (ok bool) {
 	return true
 }
 
+// httpError is the JSON body of an error response.
+type httpError struct {
+	Code    int    `json:"code"`
+	Status  string `json:"status,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// HttpWriteError writes err as a JSON error response.
 func HttpWriteError(w http.ResponseWriter, err error) {
-
 	const mediatype = "application/json; charset=utf-8"
-	codec := protojson.MarshalOptions{
-		Multiline:         true,
-		Indent:            "  ",
-		AllowPartial:      true,
-		UseProtoNames:     true,
-		UseEnumNumbers:    false,
-		EmitUnpopulated:   false,
-		EmitDefaultValues: false,
-		Resolver:          nil,
+
+	var code int
+	switch errors.Code(err) {
+	case codes.ResourceExhausted:
+		code = http.StatusTooManyRequests
+	case codes.PermissionDenied:
+		code = http.StatusForbidden
+	default:
+		code = http.StatusInternalServerError
 	}
 
-	res, _ := errors.FromError(err)
-	data, err := codec.Marshal(res.Proto())
-	if err != nil {
-		HttpWriteError(w, err)
-		return
-	}
+	// Marshaling a struct of an integer and strings cannot fail.
+	data, _ := json.MarshalIndent(httpError{
+		Code:    code,
+		Status:  errors.ID(err),
+		Message: err.Error(),
+	}, "", "  ")
 
 	w.Header().Set("Content-Type", mediatype)
-	w.WriteHeader(int(res.Code))
+	w.WriteHeader(code)
 
 	_, _ = w.Write(data)
 }
