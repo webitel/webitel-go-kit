@@ -2,7 +2,6 @@ package ratelimit
 
 import (
 	"context"
-	"encoding/json"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -71,6 +70,28 @@ func TestGrpcResponse(t *testing.T) {
 				H2LimitResetAfter:   "1",
 				H2RetryAfter:        "1",
 				grpcRetryPushbackMS: "250",
+			},
+		},
+		{
+			name:   "sub-millisecond pushback rounds up",
+			res:    &Status{Limit: 10, ResetAfter: time.Second, RetryAfter: 300 * time.Microsecond},
+			wantAs: true,
+			trailers: map[string]string{
+				H2LimitQuota:        "10",
+				H2LimitResetAfter:   "1",
+				H2RetryAfter:        "1",
+				grpcRetryPushbackMS: "1",
+			},
+		},
+		{
+			name:   "fractional pushback rounds up",
+			res:    &Status{Limit: 10, ResetAfter: time.Second, RetryAfter: 1500 * time.Microsecond},
+			wantAs: true,
+			trailers: map[string]string{
+				H2LimitQuota:        "10",
+				H2LimitResetAfter:   "1",
+				H2RetryAfter:        "1",
+				grpcRetryPushbackMS: "2",
 			},
 		},
 		{
@@ -204,9 +225,10 @@ func TestGrpcUnaryServerInterceptor_TrailersOnly(t *testing.T) {
 		_, err := client.EmptyCall(context.Background(), &testpb.Empty{}, grpc.Trailer(&md))
 
 		require.Equal(t, codes.ResourceExhausted, status.Code(err))
-		var body map[string]any
-		require.NoError(t, json.Unmarshal([]byte(status.Convert(err).Message()), &body))
-		assert.Contains(t, status.Convert(err).Message(), "FLOOD_WAIT")
+		assert.JSONEq(t,
+			`{"id":"FLOOD_WAIT","detail":"service: too many requests","code":429,"status":"Too Many Requests"}`,
+			status.Convert(err).Message(),
+		)
 		assert.Equal(t, []string{"1"}, md.Get(H2LimitQuota))
 		assert.Equal(t, []string{"1"}, md.Get(H2RetryAfter))
 		assert.Zero(t, svc.calls.Load())

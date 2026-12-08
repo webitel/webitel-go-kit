@@ -141,7 +141,7 @@ func GrpcResponse(ctx context.Context, res *Status) error {
 	if !res.OK() {
 		add(H2RetryAfter, MinSeconds(res.RetryAfter))
 		if 0 < res.RetryAfter && res.RetryAfter <= time.Second {
-			add(grpcRetryPushbackMS, res.RetryAfter.Milliseconds())
+			add(grpcRetryPushbackMS, int64((res.RetryAfter+time.Millisecond-1)/time.Millisecond))
 		}
 	}
 
