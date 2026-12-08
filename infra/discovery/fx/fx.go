@@ -50,8 +50,8 @@ type Config struct {
 	Name    string
 	Version string
 	// Endpoints are static URLs of the service, such as "grpc://10.0.0.1:8080".
-	// URLs from the "discovery.endpoints" fx group follow them. The first one
-	// is the address Consul checks.
+	// URLs from the "discovery.endpoints" fx group follow them, sorted. The
+	// first one is the address Consul checks, so to pin it, list it here.
 	Endpoints []string
 	Metadata  map[string]string
 	// Timeout defaults to DefaultTimeout.
@@ -79,7 +79,7 @@ type params struct {
 // without one it always reports pass.
 //
 // Functions of the "discovery.endpoints" fx group are resolved on start and
-// their URLs are appended to Config.Endpoints. The registration hook is added
+// their URLs are sorted and appended to Config.Endpoints. The registration hook is added
 // after the constructors of the group, so the services listen before the
 // instance is registered.
 //
@@ -116,7 +116,9 @@ func register(cfg Config, in registerParams) {
 
 	in.Lifecycle.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
-			endpoints := slices.Clone(cfg.Endpoints)
+			// fx shuffles the members of a value group on purpose, so the
+			// group URLs are sorted to keep the primary address stable.
+			resolved := make([]string, 0, len(in.Endpoints))
 
 			for _, resolve := range in.Endpoints {
 				endpoint, err := resolve()
@@ -124,8 +126,12 @@ func register(cfg Config, in registerParams) {
 					return fmt.Errorf("resolve endpoint: %w", err)
 				}
 
-				endpoints = append(endpoints, endpoint)
+				resolved = append(resolved, endpoint)
 			}
+
+			slices.Sort(resolved)
+
+			endpoints := append(slices.Clone(cfg.Endpoints), resolved...)
 
 			instance := &discovery.ServiceInstance{
 				Id:        id,

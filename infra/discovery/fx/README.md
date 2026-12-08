@@ -35,7 +35,8 @@ fx.New(
 
 `Name` is required: the instance ID is built from it (`discovery.GenerateInstanceID`).
 `ID` overrides it and is only for services that keep an instance ID stored elsewhere.
-The first endpoint is the address Consul checks. `Timeout` for Consul calls
+The first endpoint is the address Consul checks; list it in `Config.Endpoints`
+to pin it. `Timeout` for Consul calls
 defaults to `DefaultTimeout` (30s). No separate `fx.Invoke` is needed to build
 the provider — the module does it itself.
 
@@ -43,8 +44,9 @@ the provider — the module does it itself.
 
 Servers add their URL through the `discovery.endpoints` fx group
 (`transportfx.Server` does it). The module resolves the functions of the group
-on start, in group order, and appends the results to `Config.Endpoints`
-(optional, for static URLs). A function that returns an error fails the start
+on start and appends the results to `Config.Endpoints` (optional, for static
+URLs): group endpoints follow the static ones, sorted, because fx shuffles the
+members of a group. A function that returns an error fails the start
 and nothing is registered.
 
 ```go

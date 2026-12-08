@@ -246,6 +246,48 @@ func TestModule_GroupEndpoints(t *testing.T) {
 	assert.Equal(t, "grpc://10.0.0.7:9000", regs[0].TaggedAddresses["grpc"].Address)
 }
 
+func TestModule_GroupEndpointsAreSorted(t *testing.T) {
+	agent := newAgent(t)
+
+	app := fxtest.New(t,
+		fx.Supply(discardLogger()),
+		Module(Config{
+			Addr:      agent.addr,
+			Name:      "im-test-service",
+			Endpoints: []string{"ws://10.0.0.7:7000"},
+		}),
+		groupEndpoint(func() (string, error) { return "http://10.0.0.7:8080", nil }),
+		groupEndpoint(func() (string, error) { return "grpc://10.0.0.7:9000", nil }),
+	)
+
+	app.RequireStart()
+	defer app.RequireStop()
+
+	regs := agent.registrations()
+	require.Len(t, regs, 1)
+	// The static endpoint stays first; the group follows it, sorted.
+	assert.Equal(t, "10.0.0.7", regs[0].Address)
+	assert.Equal(t, 7000, regs[0].Port)
+}
+
+func TestModule_PrimaryAddressFromSortedGroup(t *testing.T) {
+	agent := newAgent(t)
+
+	app := fxtest.New(t,
+		fx.Supply(discardLogger()),
+		Module(Config{Addr: agent.addr, Name: "im-test-service"}),
+		groupEndpoint(func() (string, error) { return "http://10.0.0.7:8080", nil }),
+		groupEndpoint(func() (string, error) { return "grpc://10.0.0.7:9000", nil }),
+	)
+
+	app.RequireStart()
+	defer app.RequireStop()
+
+	regs := agent.registrations()
+	require.Len(t, regs, 1)
+	assert.Equal(t, 9000, regs[0].Port)
+}
+
 func TestModule_EndpointError(t *testing.T) {
 	agent := newAgent(t)
 
