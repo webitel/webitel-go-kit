@@ -1,7 +1,9 @@
 package discoveryfx
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -15,6 +17,8 @@ import (
 	"time"
 
 	"github.com/hashicorp/consul/api"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
@@ -187,9 +191,142 @@ func TestModule_DeregistersAfterDrain(t *testing.T) {
 	}
 }
 
+func groupEndpoint(fn discovery.Endpoint) fx.Option {
+	return fx.Provide(fx.Annotate(
+		func() discovery.Endpoint { return fn },
+		fx.ResultTags(`group:"discovery.endpoints"`),
+	))
+}
+
+func TestModule_ID(t *testing.T) {
+	agent := newAgent(t)
+
+	app := fxtest.New(t,
+		fx.Supply(discardLogger()),
+		Module(Config{
+			ID:        "call_center-7",
+			Addr:      agent.addr,
+			Name:      "call_center",
+			Endpoints: []string{"grpc://127.0.0.1:8080"},
+		}),
+	)
+
+	app.RequireStart()
+
+	regs := agent.registrations()
+	require.Len(t, regs, 1)
+	assert.Equal(t, "call_center-7", regs[0].ID)
+
+	app.RequireStop()
+
+	assert.Contains(t, agent.deregistrations(), "call_center-7")
+}
+
+func TestModule_GroupEndpoints(t *testing.T) {
+	agent := newAgent(t)
+
+	app := fxtest.New(t,
+		fx.Supply(discardLogger()),
+		Module(Config{
+			Addr:      agent.addr,
+			Name:      "im-test-service",
+			Endpoints: []string{"http://10.0.0.7:8080"},
+		}),
+		groupEndpoint(func() (string, error) { return "grpc://10.0.0.7:9000", nil }),
+	)
+
+	app.RequireStart()
+	defer app.RequireStop()
+
+	regs := agent.registrations()
+	require.Len(t, regs, 1)
+	require.Contains(t, regs[0].TaggedAddresses, "http")
+	require.Contains(t, regs[0].TaggedAddresses, "grpc")
+	assert.Equal(t, "http://10.0.0.7:8080", regs[0].TaggedAddresses["http"].Address)
+	assert.Equal(t, "grpc://10.0.0.7:9000", regs[0].TaggedAddresses["grpc"].Address)
+}
+
+func TestModule_EndpointError(t *testing.T) {
+	agent := newAgent(t)
+
+	app := fx.New(
+		fx.NopLogger,
+		fx.Supply(discardLogger()),
+		Module(Config{Addr: agent.addr, Name: "im-test-service"}),
+		groupEndpoint(func() (string, error) { return "", errors.New("no advertise address") }),
+	)
+	require.NoError(t, app.Err())
+
+	err := app.Start(context.Background())
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "no advertise address")
+	assert.Empty(t, agent.registrations())
+}
+
+func TestModule_RegistersAfterGroupConstructor(t *testing.T) {
+	tests := []struct {
+		name  string
+		order func(module, group fx.Option) []fx.Option
+	}{
+		{name: "module first", order: func(m, g fx.Option) []fx.Option { return []fx.Option{m, g} }},
+		{name: "module last", order: func(m, g fx.Option) []fx.Option { return []fx.Option{g, m} }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := newAgent(t)
+
+			var (
+				mu     sync.Mutex
+				events []string
+			)
+
+			record := func(e string) {
+				mu.Lock()
+				defer mu.Unlock()
+
+				events = append(events, e)
+			}
+
+			agent.onRegister = func() { record("register") }
+			// The provider may call the agent more than once per Deregister.
+			var once sync.Once
+
+			agent.onDeregister = func() bool {
+				once.Do(func() { record("deregister") })
+
+				return false
+			}
+
+			group := fx.Provide(fx.Annotate(
+				func(lc fx.Lifecycle) discovery.Endpoint {
+					lc.Append(fx.Hook{
+						OnStart: func(context.Context) error { record("listen"); return nil },
+						OnStop:  func(context.Context) error { record("stop"); return nil },
+					})
+
+					return func() (string, error) { return "grpc://10.0.0.7:9000", nil }
+				},
+				fx.ResultTags(`group:"discovery.endpoints"`),
+			))
+
+			module := Module(Config{Addr: agent.addr, Name: "im-test-service"})
+
+			opts := append([]fx.Option{fx.Supply(discardLogger())}, tt.order(module, group)...)
+			fxtest.New(t, opts...).RequireStart().RequireStop()
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			assert.Equal(t, []string{"listen", "register", "deregister", "stop"}, events)
+		})
+	}
+}
+
 // fakeAgent serves the Consul agent endpoints the provider calls.
 type fakeAgent struct {
 	addr         string
+	onRegister   func()
 	onDeregister func() bool
 
 	mu      sync.Mutex
@@ -217,6 +354,10 @@ func newAgent(t *testing.T) *fakeAgent {
 		a.mu.Lock()
 		a.regs = append(a.regs, reg)
 		a.mu.Unlock()
+
+		if a.onRegister != nil {
+			a.onRegister()
+		}
 	})
 	mux.HandleFunc("PUT /v1/agent/check/update/", func(_ http.ResponseWriter, r *http.Request) {
 		var upd struct{ Status string }
