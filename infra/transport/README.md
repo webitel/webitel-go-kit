@@ -1,7 +1,8 @@
 # Webitel Transport
 
 gRPC transport for Webitel services: a server with the shared defaults
-(`grpcserver`), an in-memory test server (`grpcserver/grpcservertest`) and the
+(`grpcserver`), a client with discovery, retries and error conversion
+(`grpcclient`), an in-memory test server (`grpcserver/grpcservertest`) and the
 endpoint helpers used by service discovery (`endpoint`).
 
 ```bash
@@ -271,6 +272,141 @@ func main() {
 The gRPC OpenTelemetry plugin adds an "Inbound message" or "Outbound message"
 event to the span for every stream message and it cannot be turned off, so a
 long-lived stream makes a very large span. Drop such spans in the sampler by method.
+
+## gRPC client
+
+`grpcclient.Dial` returns a `*grpc.ClientConn` with TLS from PEM files,
+OpenTelemetry, a message size limit, keepalive, retries and instance selection
+through discovery. The connection connects on the first call; the caller closes
+it. Every call goes through one chain, outermost first: error conversion,
+timeout (unary calls only), forwarded headers, static headers, your interceptors.
+
+### Dial a service
+
+```go
+func newStorage(d discovery.Discovery, log *logging.Logger) (storagepb.StorageClient, io.Closer, error) {
+	conn, err := grpcclient.Dial("discovery:///storage", grpcclient.Config{
+		TLS: grpcclient.TLS{Enabled: true, CA: "/certs/ca.pem", Cert: "/certs/tls.crt", Key: "/certs/tls.key"},
+	},
+		grpcclient.WithDiscovery(d),
+		grpcclient.WithLogger(log),
+		grpcclient.WithUserAgent("contacts/26.02.0"),
+		grpcclient.WithForwardedHeaders(auth.TokenHeader),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	return storagepb.NewStorageClient(conn), conn, nil
+}
+```
+
+A `discovery:///name` target needs `WithDiscovery`; any other target
+(`dns:///host:8080`, `passthrough:///127.0.0.1:8080`) goes to gRPC as is.
+Calls are balanced round-robin over the ready instances.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `TLS.Enabled` | `false` | TLS on; `CA` is then required, `Cert` and `Key` (both) turn on mutual TLS |
+| `TLS.ServerName` | target address | host name the server certificate is verified for |
+| `Timeout` | 10s | deadline of a unary call that has none; streams get none |
+| `MaxRecvMsgSize` | 4 MiB | bytes |
+
+### Errors
+
+A failed call returns a `pkg/errors` value built from the server status: the
+code, the ID and the detail from the API Gateway body. `status.Code(err)` still
+works, `io.EOF` of a stream is returned as is.
+
+```go
+file, err := client.GetFile(ctx, &storagepb.GetFileRequest{Id: 7})
+switch {
+case errors.Code(err) == codes.NotFound:
+	// errors.ID(err) == "storage.file.not_found", err.Error() == "file 7 not found"
+case err != nil:
+	return err
+}
+```
+
+### Retries
+
+The default policy is 3 attempts, 100ms initial and 1s maximum backoff,
+multiplier 2, on `UNAVAILABLE` only. Replace it with `WithRetry`;
+`MaxAttempts: 1` turns retries off. grpc-go caps attempts at 5.
+
+```go
+grpcclient.WithRetry(grpcclient.RetryPolicy{
+	MaxAttempts: 4,
+	Codes:       []codes.Code{codes.Unavailable, codes.ResourceExhausted},
+})
+```
+
+`RESOURCE_EXHAUSTED` is retried with the backoff above whatever `RetryAfter` the
+server asks for, so with a long one the retries most likely get the same refusal;
+add it only for services with short limits.
+
+### Choose an instance
+
+Narrow the instances of a target with `WithSelector`. `Prefer` takes the first
+selector that keeps any instance:
+
+```go
+grpcclient.WithSelector(discovery.All(
+	discovery.MinVersion("26.2.0"),
+	discovery.Prefer(discovery.Metadata("zone", "eu-1")),
+))
+```
+
+- With `Prefer`, calls go to the preferred ready instances, else to any ready one.
+  While the preferred instances fail to connect and the rest are still
+  connecting at start-up, a fail-fast call may get `UNAVAILABLE`; the default
+  retry or wait-for-ready covers it.
+- With no instances at all, fail-fast calls get `UNAVAILABLE` and wait-for-ready
+  calls wait.
+
+Choose an instance per call through the context. `ContextWithInstance` makes the
+call sticky to one instance ID, `ContextWithSelector` adds a selector:
+
+```go
+ctx = discovery.ContextWithInstance(ctx, instanceID)
+ctx = discovery.ContextWithSelector(ctx, discovery.Metadata("shard", "3"))
+```
+
+- `ContextWithSelector` narrows a selector already in the ctx, the one from
+  `WithSelector` included; it does not replace it.
+- A sticky call to an instance that is no longer in discovery fails with
+  `UNAVAILABLE` and is not retried.
+
+### Headers and timeout
+
+- `WithForwardedHeaders("x-webitel-access", …)` copies the keys from the incoming
+  metadata (the one the server handler got) to the outgoing call. Names are
+  case-insensitive; a key already in the outgoing metadata is not overwritten.
+- `WithHeaders("from-service", "flow_manager")` adds the pairs to every call.
+- A call without a deadline gets `Config.Timeout`; a deadline already in the ctx
+  is kept.
+
+### Targets from tenant data
+
+A target that a tenant can influence, such as a webhook or an integration URL,
+must not reach the internal network. `WithEgressPolicy` checks every dialed
+address after name resolution: loopback, link-local and reserved ranges are
+refused, private ranges too unless allowed.
+
+```go
+conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
+	grpcclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+)
+```
+
+A refused address fails the call with `UNAVAILABLE`. The policy applies to every
+dial, also after `WithDialOptions`, and turns the proxy environment off.
+
+### Other options
+
+- `WithUnaryInterceptors` and `WithStreamInterceptors` run after the built-in
+  ones, in the order passed.
+- `WithKeepalive` replaces the default (ping after 1 minute idle, 20s timeout).
+- `WithDialOptions` adds `grpc.DialOption` values after the ones of the package.
 
 ## Testing services
 
