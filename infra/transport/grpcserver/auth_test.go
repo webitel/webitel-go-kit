@@ -34,7 +34,10 @@ func (s *overrideService) AuthFuncOverride(ctx context.Context, _ string) (conte
 }
 
 func TestAuth(t *testing.T) {
-	const unauthenticatedMsg = `{"id":"api.process.unauthenticated","detail":"token is missing","code":401,"status":"Unauthorized"}`
+	const (
+		unauthenticatedMsg = `{"id":"api.process.unauthenticated","detail":"token is missing","code":401,"status":"Unauthorized"}`
+		internalMsg        = `{"id":"api.process.internal","detail":"internal error","code":500,"status":"Internal Server Error"}`
+	)
 
 	reflectionCall := func(ctx context.Context, conn *grpc.ClientConn) error {
 		stream, err := rpb.NewServerReflectionClient(conn).ServerReflectionInfo(ctx)
@@ -112,6 +115,24 @@ func TestAuth(t *testing.T) {
 			wantUser:  true,
 		},
 		{
+			name:      "nil context",
+			opts:      func(fn AuthFunc) []Option { return []Option{WithAuth(fn)} },
+			token:     "nil-context",
+			call:      unary,
+			wantCode:  codes.Internal,
+			wantMsg:   internalMsg,
+			wantCalls: 1,
+		},
+		{
+			name:      "nil context in stream",
+			opts:      func(fn AuthFunc) []Option { return []Option{WithAuth(fn)} },
+			token:     "nil-context",
+			call:      stream,
+			wantCode:  codes.Internal,
+			wantMsg:   internalMsg,
+			wantCalls: 1,
+		},
+		{
 			name: "public method",
 			opts: func(fn AuthFunc) []Option {
 				return []Option{WithAuth(fn), WithPublicMethods("/grpc.testing.TestService/UnaryCall")}
@@ -138,8 +159,11 @@ func TestAuth(t *testing.T) {
 			var calls atomic.Int32
 			authFn := func(ctx context.Context) (context.Context, error) {
 				calls.Add(1)
-				if v := metadata.ValueFromIncomingContext(ctx, "x-webitel-access"); len(v) == 0 || v[0] != "ok" {
+				switch v := metadata.ValueFromIncomingContext(ctx, "x-webitel-access"); {
+				case len(v) == 0 || (v[0] != "ok" && v[0] != "nil-context"):
 					return nil, errors.Unauthenticated("token is missing")
+				case v[0] == "nil-context":
+					return nil, nil
 				}
 				return context.WithValue(ctx, userKey{}, "user-1"), nil
 			}

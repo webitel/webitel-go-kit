@@ -9,6 +9,8 @@ import (
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/selector"
 	"google.golang.org/grpc"
+
+	"github.com/webitel/webitel-go-kit/pkg/errors"
 )
 
 // publicServices are the method prefixes of the services that auth lets
@@ -32,7 +34,7 @@ func (s *Server) authInterceptors() (grpc.UnaryServerInterceptor, grpc.StreamSer
 // calls instead of its AuthFunc, is not called.
 func unaryAuth(fn AuthFunc) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		ctx, err := fn(ctx)
+		ctx, err := authenticate(ctx, fn)
 		if err != nil {
 			return nil, err
 		}
@@ -43,12 +45,25 @@ func unaryAuth(fn AuthFunc) grpc.UnaryServerInterceptor {
 // streamAuth is [unaryAuth] for streams.
 func streamAuth(fn AuthFunc) grpc.StreamServerInterceptor {
 	return func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		ctx, err := fn(ss.Context())
+		ctx, err := authenticate(ss.Context(), fn)
 		if err != nil {
 			return err
 		}
 		return handler(srv, &middleware.WrappedServerStream{ServerStream: ss, WrappedContext: ctx})
 	}
+}
+
+// authenticate calls fn and returns its context, or an Internal error when
+// fn returns a nil context without an error.
+func authenticate(ctx context.Context, fn AuthFunc) (context.Context, error) {
+	ctx, err := fn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		return nil, errors.Internal("grpcserver: AuthFunc returned a nil context")
+	}
+	return ctx, nil
 }
 
 // authMatcher matches the methods that need auth: all but skip and the
