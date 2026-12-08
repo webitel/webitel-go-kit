@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"time"
 
@@ -52,8 +53,7 @@ type Config struct {
 	// Endpoints are static URLs of the service, such as "grpc://10.0.0.1:8080".
 	// URLs from the "discovery.endpoints" fx group follow them, sorted. The
 	// first one is the address Consul checks, so to pin it, list it here.
-	// Do not repeat a scheme the group already provides: endpoints of the same
-	// scheme overwrite each other in the registration.
+	// Two endpoints with the same scheme fail the start.
 	Endpoints []string
 	Metadata  map[string]string
 	// Timeout defaults to DefaultTimeout.
@@ -135,6 +135,10 @@ func register(cfg Config, in registerParams) {
 
 			endpoints := append(slices.Clone(cfg.Endpoints), resolved...)
 
+			if err := checkEndpoints(endpoints); err != nil {
+				return err
+			}
+
 			instance := &discovery.ServiceInstance{
 				Id:        id,
 				Name:      cfg.Name,
@@ -163,6 +167,29 @@ func register(cfg Config, in registerParams) {
 			return nil
 		},
 	})
+}
+
+func checkEndpoints(endpoints []string) error {
+	if len(endpoints) == 0 {
+		return errors.New("discoveryfx: no endpoints to register: set Config.Endpoints or provide the discovery.endpoints group")
+	}
+
+	seen := make(map[string]string, len(endpoints))
+
+	for _, endpoint := range endpoints {
+		u, err := url.Parse(endpoint)
+		if err != nil {
+			return fmt.Errorf("discoveryfx: parse endpoint %q: %w", endpoint, err)
+		}
+
+		if prev, ok := seen[u.Scheme]; ok {
+			return fmt.Errorf("discoveryfx: endpoints %q and %q share the scheme %q", prev, endpoint, u.Scheme)
+		}
+
+		seen[u.Scheme] = endpoint
+	}
+
+	return nil
 }
 
 func build(cfg Config, p params) (discovery.DiscoveryProvider, error) {

@@ -246,28 +246,113 @@ func TestModule_GroupEndpoints(t *testing.T) {
 	assert.Equal(t, "grpc://10.0.0.7:9000", regs[0].TaggedAddresses["grpc"].Address)
 }
 
+// recordingProvider records the endpoints that reach Register.
+type recordingProvider struct {
+	discovery.DiscoveryProvider
+
+	mu        sync.Mutex
+	endpoints []string
+}
+
+func (p *recordingProvider) Register(ctx context.Context, instance *discovery.ServiceInstance) error {
+	p.mu.Lock()
+	p.endpoints = slices.Clone(instance.Endpoints)
+	p.mu.Unlock()
+
+	return p.DiscoveryProvider.Register(ctx, instance)
+}
+
 func TestModule_GroupEndpointsAreSorted(t *testing.T) {
 	agent := newAgent(t)
+	rec := new(recordingProvider)
 
 	app := fxtest.New(t,
 		fx.Supply(discardLogger()),
+		fx.Decorate(func(p discovery.DiscoveryProvider) discovery.DiscoveryProvider {
+			rec.DiscoveryProvider = p
+
+			return rec
+		}),
 		Module(Config{
 			Addr:      agent.addr,
 			Name:      "im-test-service",
 			Endpoints: []string{"ws://10.0.0.7:7000"},
 		}),
+		groupEndpoint(func() (string, error) { return "wss://10.0.0.7:7443", nil }),
 		groupEndpoint(func() (string, error) { return "http://10.0.0.7:8080", nil }),
 		groupEndpoint(func() (string, error) { return "grpc://10.0.0.7:9000", nil }),
+		groupEndpoint(func() (string, error) { return "amqp://10.0.0.7:5672", nil }),
 	)
 
 	app.RequireStart()
 	defer app.RequireStop()
 
-	regs := agent.registrations()
-	require.Len(t, regs, 1)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+
 	// The static endpoint stays first; the group follows it, sorted.
-	assert.Equal(t, "10.0.0.7", regs[0].Address)
-	assert.Equal(t, 7000, regs[0].Port)
+	assert.Equal(t, []string{
+		"ws://10.0.0.7:7000",
+		"amqp://10.0.0.7:5672",
+		"grpc://10.0.0.7:9000",
+		"http://10.0.0.7:8080",
+		"wss://10.0.0.7:7443",
+	}, rec.endpoints)
+}
+
+func TestModule_SchemeConflict(t *testing.T) {
+	tests := []struct {
+		name  string
+		cfg   []string
+		group []string
+	}{
+		{name: "static and group", cfg: []string{"grpc://10.0.0.1:1"}, group: []string{"grpc://10.0.0.2:2"}},
+		{name: "two in group", group: []string{"grpc://10.0.0.1:1", "grpc://10.0.0.2:2"}},
+		{name: "two static", cfg: []string{"grpc://10.0.0.1:1", "grpc://10.0.0.2:2"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := newAgent(t)
+
+			opts := []fx.Option{
+				fx.NopLogger,
+				fx.Supply(discardLogger()),
+				Module(Config{Addr: agent.addr, Name: "im-test-service", Endpoints: tt.cfg}),
+			}
+
+			for _, u := range tt.group {
+				opts = append(opts, groupEndpoint(func() (string, error) { return u, nil }))
+			}
+
+			app := fx.New(opts...)
+			require.NoError(t, app.Err())
+
+			err := app.Start(context.Background())
+			require.Error(t, err)
+			assert.ErrorContains(t, err, `"grpc"`)
+			assert.ErrorContains(t, err, "10.0.0.1:1")
+			assert.ErrorContains(t, err, "10.0.0.2:2")
+			assert.Empty(t, agent.registrations())
+		})
+	}
+}
+
+func TestModule_NoEndpoints(t *testing.T) {
+	agent := newAgent(t)
+
+	app := fx.New(
+		fx.NopLogger,
+		fx.Supply(discardLogger()),
+		Module(Config{Addr: agent.addr, Name: "im-test-service"}),
+	)
+	require.NoError(t, app.Err())
+
+	err := app.Start(context.Background())
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "Config.Endpoints")
+	assert.ErrorContains(t, err, "discovery.endpoints")
+	assert.Empty(t, agent.registrations())
 }
 
 func TestModule_PrimaryAddressFromSortedGroup(t *testing.T) {
