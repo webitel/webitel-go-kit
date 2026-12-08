@@ -2,6 +2,7 @@ package grpcclient
 
 import (
 	"errors"
+	"strings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
@@ -29,6 +30,8 @@ type options struct {
 	selector       discovery.Selector
 	dialOptions    []grpc.DialOption
 	headersInvalid bool
+	token          string
+	tokenSet       bool
 }
 
 func (o *options) validate() error {
@@ -59,6 +62,19 @@ func WithUserAgent(ua string) Option {
 // outgoing calls.
 func WithForwardedHeaders(names ...string) Option {
 	return func(o *options) { o.forwarded = append(o.forwarded, names...) }
+}
+
+// WithForwardedToken sends the value of key from the incoming metadata with
+// every call, as per-RPC credentials that require TLS: gRPC refuses to send
+// them over an insecure connection. A value already in the outgoing metadata
+// is kept and nothing is added. [Dial] rejects an empty key, a connection
+// without [TLS] enabled, [WithEgressPolicy] and a key that is also passed to
+// [WithForwardedHeaders].
+func WithForwardedToken(key string) Option {
+	return func(o *options) {
+		o.token = strings.ToLower(key)
+		o.tokenSet = true
+	}
 }
 
 // WithHeaders adds headers sent with every call, as key and value pairs.

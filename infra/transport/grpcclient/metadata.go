@@ -73,6 +73,27 @@ func streamHeaders(kv []string) grpc.StreamClientInterceptor {
 	}
 }
 
+// tokenCredentials sends the first incoming value of key as per-RPC
+// credentials, unless the outgoing metadata of the call has key already.
+type tokenCredentials struct {
+	key string
+}
+
+func (c tokenCredentials) GetRequestMetadata(ctx context.Context, _ ...string) (map[string]string, error) {
+	if out, ok := metadata.FromOutgoingContext(ctx); ok && len(out.Get(c.key)) > 0 {
+		return nil, nil //nolint:nilnil // nothing to add is not an error
+	}
+
+	vals := metadata.ValueFromIncomingContext(ctx, c.key)
+	if len(vals) == 0 {
+		return nil, nil //nolint:nilnil // nothing to add is not an error
+	}
+
+	return map[string]string{c.key: vals[0]}, nil
+}
+
+func (tokenCredentials) RequireTransportSecurity() bool { return true }
+
 // forwardKeys returns names lowercased, without duplicates.
 func forwardKeys(names []string) []string {
 	out := make([]string, 0, len(names))

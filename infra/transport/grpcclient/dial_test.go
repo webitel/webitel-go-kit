@@ -325,6 +325,33 @@ func TestDial_Validation(t *testing.T) {
 			wantErr: "retry backoff multiplier must be finite and not negative",
 		},
 		{
+			name:    "forwarded token without key",
+			target:  "passthrough:///x",
+			cfg:     Config{TLS: TLS{Enabled: true, CA: caFile}},
+			opts:    []Option{WithForwardedToken("")},
+			wantErr: "WithForwardedToken needs a key",
+		},
+		{
+			name:    "forwarded token without tls",
+			target:  "passthrough:///x",
+			opts:    []Option{WithForwardedToken("x-webitel-access")},
+			wantErr: "WithForwardedToken needs Config.TLS enabled",
+		},
+		{
+			name:    "forwarded token with egress policy",
+			target:  "dns:///x:443",
+			cfg:     Config{TLS: TLS{Enabled: true, CA: caFile}},
+			opts:    []Option{WithForwardedToken("x-webitel-access"), WithEgressPolicy(egress.Policy{})},
+			wantErr: "WithForwardedToken cannot be used with WithEgressPolicy",
+		},
+		{
+			name:    "forwarded token also in forwarded headers",
+			target:  "passthrough:///x",
+			cfg:     Config{TLS: TLS{Enabled: true, CA: caFile}},
+			opts:    []Option{WithForwardedToken("X-Webitel-Access"), WithForwardedHeaders("baggage", "x-webitel-ACCESS")},
+			wantErr: "WithForwardedToken key is also in WithForwardedHeaders",
+		},
+		{
 			name:    "upper case discovery without discovery",
 			target:  "Discovery:///svc",
 			wantErr: "discovery target needs WithDiscovery",
