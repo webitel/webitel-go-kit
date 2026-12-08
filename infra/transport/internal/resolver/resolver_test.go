@@ -186,7 +186,7 @@ func TestResolver_Update(t *testing.T) {
 			assert.Nil(t, state.Attributes)
 
 			if len(tt.want) > 0 {
-				in, ok := Instance(state.Endpoints[0].Addresses[0])
+				in, ok := Instance(state.Endpoints[0])
 				require.True(t, ok)
 				assert.Equal(t, tt.instances[0].Id, in.Id)
 			}

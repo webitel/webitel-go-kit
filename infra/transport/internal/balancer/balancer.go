@@ -128,11 +128,11 @@ func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *pi
 // whether the discovery resolver set it. An endpoint without one gets an
 // instance of its own that no ID or metadata selector matches.
 func childInstance(s endpointsharding.ChildState) (*discovery.ServiceInstance, bool) {
+	if in, ok := discoveryresolver.Instance(s.Endpoint); ok {
+		return in, true
+	}
 	var addr string
 	if len(s.Endpoint.Addresses) > 0 {
-		if in, ok := discoveryresolver.Instance(s.Endpoint.Addresses[0]); ok {
-			return in, true
-		}
 		addr = s.Endpoint.Addresses[0].Addr
 	}
 	return &discovery.ServiceInstance{Endpoints: []string{addr}}, false

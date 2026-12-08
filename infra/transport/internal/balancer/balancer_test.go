@@ -64,16 +64,16 @@ type testChild struct {
 func childStates(children ...testChild) []endpointsharding.ChildState {
 	out := make([]endpointsharding.ChildState, 0, len(children))
 	for _, c := range children {
-		addr := resolver.Address{Addr: c.id + ":1"}
+		ep := resolver.Endpoint{Addresses: []resolver.Address{{Addr: c.id + ":1"}}}
 		if !c.noInst {
-			addr = discoveryresolver.AddressWithInstance(c.id+":1", &discovery.ServiceInstance{
+			ep = discoveryresolver.EndpointWithInstance(c.id+":1", &discovery.ServiceInstance{
 				Id:       c.id,
 				Metadata: map[string]string{"dc": c.dc},
 			})
 		}
 		exitIdle := c.exitIdle
 		out = append(out, endpointsharding.ChildState{
-			Endpoint: resolver.Endpoint{Addresses: []resolver.Address{addr}},
+			Endpoint: ep,
 			State:    balancer.State{ConnectivityState: c.state, Picker: fakePicker{id: c.id, err: c.err}},
 			ExitIdle: func() {
 				if exitIdle != nil {
@@ -320,9 +320,7 @@ func TestBalancer_EndToEnd(t *testing.T) {
 	for _, id := range []string{"s1", "s2"} {
 		addr := startServer(t, id)
 		in := &discovery.ServiceInstance{Id: id, Endpoints: []string{"grpc://" + addr}}
-		endpoints = append(endpoints, resolver.Endpoint{
-			Addresses: []resolver.Address{discoveryresolver.AddressWithInstance(addr, in)},
-		})
+		endpoints = append(endpoints, discoveryresolver.EndpointWithInstance(addr, in))
 	}
 	r.InitialState(resolver.State{Endpoints: endpoints})
 	call := dial(t, r.Scheme()+":///test", r)

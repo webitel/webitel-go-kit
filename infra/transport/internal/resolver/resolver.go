@@ -27,17 +27,18 @@ type (
 	selectorKey struct{}
 )
 
-// AddressWithInstance returns the address addr that carries in for the balancer.
-func AddressWithInstance(addr string, in *discovery.ServiceInstance) resolver.Address {
-	return resolver.Address{
-		Addr:               addr,
-		BalancerAttributes: attributes.New(instanceKey{}, in),
+// EndpointWithInstance returns the endpoint with address addr that carries in
+// for the balancer.
+func EndpointWithInstance(addr string, in *discovery.ServiceInstance) resolver.Endpoint {
+	return resolver.Endpoint{
+		Addresses:  []resolver.Address{{Addr: addr}},
+		Attributes: attributes.New(instanceKey{}, in),
 	}
 }
 
-// Instance returns the service instance addr belongs to.
-func Instance(addr resolver.Address) (*discovery.ServiceInstance, bool) {
-	in, ok := addr.BalancerAttributes.Value(instanceKey{}).(*discovery.ServiceInstance)
+// Instance returns the service instance ep belongs to.
+func Instance(ep resolver.Endpoint) (*discovery.ServiceInstance, bool) {
+	in, ok := ep.Attributes.Value(instanceKey{}).(*discovery.ServiceInstance)
 	return in, ok && in != nil
 }
 
@@ -120,7 +121,7 @@ func (r *discoveryResolver) watch(ctx context.Context) {
 }
 
 func (r *discoveryResolver) update(ctx context.Context, instances []*discovery.ServiceInstance) {
-	var addrs []resolver.Address
+	var endpoints []resolver.Endpoint
 	seen := make(map[string]struct{})
 	for _, in := range instances {
 		addr, ok := r.b.address(in)
@@ -135,17 +136,14 @@ func (r *discoveryResolver) update(ctx context.Context, instances []*discovery.S
 			continue
 		}
 		seen[addr] = struct{}{}
-		addrs = append(addrs, AddressWithInstance(addr, in))
+		endpoints = append(endpoints, EndpointWithInstance(addr, in))
 	}
 
-	if len(addrs) == 0 {
+	if len(endpoints) == 0 {
 		r.b.log.WarnCtx(ctx, "no instances", logging.Str("service", r.service))
 	}
 
-	state := resolver.State{}
-	for _, a := range addrs {
-		state.Endpoints = append(state.Endpoints, resolver.Endpoint{Addresses: []resolver.Address{a}})
-	}
+	state := resolver.State{Endpoints: endpoints}
 	if r.b.selector != nil {
 		state.Attributes = attributes.New(selectorKey{}, &r.b.selector)
 	}
