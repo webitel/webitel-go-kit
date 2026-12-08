@@ -77,6 +77,20 @@ func TestStatus(t *testing.T) {
 			wantDetail: "service unavailable",
 		},
 		{
+			name:       "gateway JSON with empty detail",
+			err:        status.Error(codes.NotFound, `{"id":"storage.file.not_found","detail":"","code":404,"status":"Not Found"}`),
+			wantCode:   codes.NotFound,
+			wantID:     "storage.file.not_found",
+			wantDetail: "storage.file.not_found",
+		},
+		{
+			name:       "foreign JSON client code",
+			err:        status.Error(codes.InvalidArgument, `{"id":"x","message":"y"}`),
+			wantCode:   codes.InvalidArgument,
+			wantID:     IDBadArgs,
+			wantDetail: `{"id":"x","message":"y"}`,
+		},
+		{
 			name:       "plain status client code",
 			err:        status.Error(codes.InvalidArgument, "name: value is required"),
 			wantCode:   codes.InvalidArgument,

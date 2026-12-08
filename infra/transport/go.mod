@@ -11,7 +11,7 @@ require (
 	github.com/webitel/webitel-go-kit/appconfig v0.2.0
 	github.com/webitel/webitel-go-kit/infra/discovery v0.0.0-20251224105820-8d9bcb902593
 	github.com/webitel/webitel-go-kit/infra/health v0.4.0
-	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261207152145-1f0d6d2e5d16
+	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261208113943-e4d3e71fd0ca
 	github.com/webitel/webitel-go-kit/pkg/hostaddr v0.1.0
 	github.com/webitel/webitel-go-kit/pkg/logging v0.1.1
 	go.opentelemetry.io/otel v1.47.0
