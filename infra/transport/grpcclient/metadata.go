@@ -12,20 +12,31 @@ import (
 // forwardHeaders copies the named incoming metadata to the outgoing one,
 // keeping the values the caller already set there.
 func forwardHeaders(ctx context.Context, keys []string) context.Context {
-	in, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return ctx
-	}
-	out, _ := metadata.FromOutgoingContext(ctx)
+	var (
+		out     metadata.MD
+		outRead bool
+		kv      []string
+	)
 	for _, k := range keys {
+		vals := metadata.ValueFromIncomingContext(ctx, k)
+		if len(vals) == 0 {
+			continue
+		}
+		if !outRead {
+			out, _ = metadata.FromOutgoingContext(ctx)
+			outRead = true
+		}
 		if len(out.Get(k)) > 0 {
 			continue
 		}
-		for _, v := range in.Get(k) {
-			ctx = metadata.AppendToOutgoingContext(ctx, k, v)
+		for _, v := range vals {
+			kv = append(kv, k, v)
 		}
 	}
-	return ctx
+	if len(kv) == 0 {
+		return ctx
+	}
+	return metadata.AppendToOutgoingContext(ctx, kv...)
 }
 
 func unaryForward(names []string) grpc.UnaryClientInterceptor {
