@@ -31,6 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       modules: ${{ steps.list.outputs.modules }}
+      base: ${{ steps.list.outputs.base }}
 
     steps:
       - uses: actions/checkout@v6
@@ -59,9 +60,10 @@ jobs:
             echo "Testing every module (event: $EVENT_NAME)"
             selected=$all
           else
+            echo "base=$base" >> "$GITHUB_OUTPUT"
             changed=$(git diff --name-only "$base" HEAD)
-            if grep -qx '.github/workflows/modules-ci.yml' <<< "$changed"; then
-              echo "modules-ci.yml changed, testing every module"
+            if grep -qxE '\.github/(workflows/modules-ci\.yml|scripts/fmt-new-lines\.sh)' <<< "$changed"; then
+              echo "CI changed, testing every module"
               selected=$all
             else
               # Map each changed file to the deepest module containing it, so
@@ -120,3 +122,43 @@ jobs:
       - name: Test module
         working-directory: ${{ matrix.module }}
         run: go test -race -short ./...
+
+  # Reports only issues in lines changed since the base commit: existing code
+  # predates the config and is not reformatted. Skipped without a base
+  # (workflow_dispatch).
+  lint:
+    needs: discover
+    if: needs.discover.outputs.modules != '[]' && needs.discover.outputs.base != ''
+    runs-on: ubuntu-latest
+    name: Lint
+    env:
+      GOWORK: "off"
+
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJson(needs.discover.outputs.modules) }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+
+      - name: Lint new code
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.11.4
+          working-directory: ${{ matrix.module }}
+          args: --new-from-rev=${{ needs.discover.outputs.base }}
+
+      - name: Check formatting of new code
+        working-directory: ${{ matrix.module }}
+        env:
+          BASE: ${{ needs.discover.outputs.base }}
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/fmt-new-lines.sh" "$BASE"
