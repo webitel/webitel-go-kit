@@ -49,17 +49,14 @@ func TestNew(t *testing.T) {
 	tests := []struct {
 		name    string
 		pub     Publisher
-		opts    []Option
 		wantErr bool
 	}{
-		{name: "publisher as argument", pub: pub},
-		{name: "publisher via option", opts: []Option{WithPublisher(pub)}},
+		{name: "publisher", pub: pub},
 		{name: "no publisher", wantErr: true},
-		{name: "nil publisher option", pub: pub, opts: []Option{WithPublisher(nil)}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, err := New(tt.pub, tt.opts...)
+			c, err := New(tt.pub)
 			if tt.wantErr {
 				require.Error(t, err)
 				assert.Nil(t, c)

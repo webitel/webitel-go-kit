@@ -26,7 +26,7 @@ type Message struct {
 }
 
 // NewMessage returns a Message of action by the user userID, dated now.
-func NewMessage(userID int64, userIP string, action Action, recordID string, recordBody any) (*Message, error) {
+func NewMessage(userID int64, userIP string, action Action, recordID string, recordBody any) *Message {
 	return &Message{
 		RequiredFields: RequiredFields{
 			UserID: int(userID),
@@ -38,20 +38,20 @@ func NewMessage(userID int64, userIP string, action Action, recordID string, rec
 			ID:       recordID,
 			NewState: recordBody,
 		}},
-	}, nil
+	}
 }
 
 // NewCreateMessage returns a Message of the creation of the record recordID.
-func NewCreateMessage(userID int64, userIP string, recordID string, recordBody any) (*Message, error) {
+func NewCreateMessage(userID int64, userIP string, recordID string, recordBody any) *Message {
 	return NewMessage(userID, userIP, CreateAction, recordID, recordBody)
 }
 
 // NewUpdateMessage returns a Message of the change of the record recordID.
-func NewUpdateMessage(userID int64, userIP string, recordID string, recordBody any) (*Message, error) {
+func NewUpdateMessage(userID int64, userIP string, recordID string, recordBody any) *Message {
 	return NewMessage(userID, userIP, UpdateAction, recordID, recordBody)
 }
 
 // NewDeleteMessage returns a Message of the removal of the record recordID.
-func NewDeleteMessage(userID int64, userIP string, recordID string) (*Message, error) {
+func NewDeleteMessage(userID int64, userIP string, recordID string) *Message {
 	return NewMessage(userID, userIP, DeleteAction, recordID, nil)
 }

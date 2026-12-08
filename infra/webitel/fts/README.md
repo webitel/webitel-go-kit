@@ -14,7 +14,10 @@ if err != nil {
     return err
 }
 
-c := fts.New(pub)
+c, err := fts.New(pub)
+if err != nil {
+    return err
+}
 
 err = c.Create(ctx, domainID, "cases", id, doc)
 err = c.Update(ctx, domainID, "cases", id, doc)

@@ -12,8 +12,7 @@ func TestMessageJSON(t *testing.T) {
 	update := newTestMessage()
 	update.OperationID = "op"
 
-	del, err := NewDeleteMessage(10, "10.0.0.1", "7")
-	require.NoError(t, err)
+	del := NewDeleteMessage(10, "10.0.0.1", "7")
 	del.Date = 1
 
 	tests := []struct {

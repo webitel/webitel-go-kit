@@ -4,6 +4,7 @@ package fts
 
 import (
 	"context"
+	"errors"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -22,9 +23,14 @@ type Client struct {
 	publisher Publisher
 }
 
-// New returns a Client that publishes through p.
-func New(p Publisher) *Client {
-	return &Client{publisher: p}
+// New returns a Client that publishes through pub. It returns an error if pub
+// is nil.
+func New(pub Publisher) (*Client, error) {
+	if pub == nil {
+		return nil, errors.New("publisher is nil")
+	}
+
+	return &Client{publisher: pub}, nil
 }
 
 // Create publishes the creation of the object id with the document row.

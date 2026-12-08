@@ -48,32 +48,14 @@ type ObjectClient struct {
 	client   *Client
 }
 
-// Option configures a Client.
-type Option func(*Client) error
-
-// WithPublisher sets the publisher of the Client.
-func WithPublisher(publisher Publisher) Option {
-	return func(c *Client) error {
-		if publisher == nil {
-			return errors.New("publisher is nil")
-		}
-		c.publisher = publisher
-		return nil
-	}
-}
-
-// New returns a Client that publishes through pub, unless an Option replaces it.
-func New(pub Publisher, opts ...Option) (*Client, error) {
-	c := &Client{publisher: pub}
-	for _, opt := range opts {
-		if err := opt(c); err != nil {
-			return nil, err
-		}
-	}
-	if c.publisher == nil {
+// New returns a Client that publishes through pub. It returns an error if pub
+// is nil.
+func New(pub Publisher) (*Client, error) {
+	if pub == nil {
 		return nil, errors.New("publisher is nil")
 	}
-	return c, nil
+
+	return &Client{publisher: pub}, nil
 }
 
 // ForObject returns the Client bound to the object class objClass.

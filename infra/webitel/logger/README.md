@@ -24,10 +24,7 @@ if err != nil {
     return err
 }
 
-msg, err := logger.NewUpdateMessage(userID, userIP, recordID, record)
-if err != nil {
-    return err
-}
+msg := logger.NewUpdateMessage(userID, userIP, recordID, record)
 
 _, err = cases.Send(ctx, domainID, msg)
 ```

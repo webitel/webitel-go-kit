@@ -34,6 +34,27 @@ func (p *recordingPublisher) Publish(ctx context.Context, exchange, routingKey s
 	return p.err
 }
 
+func newClient(t *testing.T, pub Publisher) *Client {
+	t.Helper()
+
+	c, err := New(pub)
+	require.NoError(t, err)
+
+	return c
+}
+
+func TestNew(t *testing.T) {
+	c, err := New(nil)
+
+	require.Error(t, err)
+	assert.Nil(t, c)
+
+	c, err = New(&recordingPublisher{})
+
+	require.NoError(t, err)
+	assert.NotNil(t, c)
+}
+
 func TestClient(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ctxKey{}, "req-1")
 	row := map[string]any{"subject": "printer"}
@@ -74,7 +95,7 @@ func TestClient(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			pub := &recordingPublisher{}
 
-			require.NoError(t, tt.call(New(pub)))
+			require.NoError(t, tt.call(newClient(t, pub)))
 
 			assert.Equal(t, 1, pub.calls)
 			assert.Equal(t, "fts-stock", pub.exchange)
@@ -89,7 +110,7 @@ func TestClient(t *testing.T) {
 func TestClientPublisherError(t *testing.T) {
 	pub := &recordingPublisher{err: assert.AnError}
 
-	err := New(pub).Create(context.Background(), 1, "cases", 1, map[string]any{"a": 1})
+	err := newClient(t, pub).Create(context.Background(), 1, "cases", 1, map[string]any{"a": 1})
 
 	require.ErrorIs(t, err, assert.AnError)
 }
@@ -97,7 +118,7 @@ func TestClientPublisherError(t *testing.T) {
 func TestClientMarshalError(t *testing.T) {
 	pub := &recordingPublisher{}
 
-	err := New(pub).Create(context.Background(), 1, "cases", 1, make(chan int))
+	err := newClient(t, pub).Create(context.Background(), 1, "cases", 1, make(chan int))
 
 	require.Error(t, err)
 	assert.Zero(t, pub.calls)
@@ -107,7 +128,7 @@ func TestClientCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := New(&recordingPublisher{}).Delete(ctx, 1, "cases", 1)
+	err := newClient(t, &recordingPublisher{}).Delete(ctx, 1, "cases", 1)
 
 	require.ErrorIs(t, err, context.Canceled)
 }
