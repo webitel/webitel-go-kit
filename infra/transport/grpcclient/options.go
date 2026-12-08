@@ -2,6 +2,7 @@ package grpcclient
 
 import (
 	"errors"
+	"strings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
@@ -28,6 +29,8 @@ type options struct {
 	selector       discovery.Selector
 	dialOptions    []grpc.DialOption
 	headersInvalid bool
+	token          string
+	tokenSet       bool
 }
 
 func (o *options) validate() error {
@@ -58,7 +61,15 @@ func WithForwardedHeaders(names ...string) Option {
 	return func(o *options) { o.forwarded = append(o.forwarded, names...) }
 }
 
-// WithHeaders adds headers sent with every call, as key and value pairs.
+// WithForwardedToken forwards the incoming value of key like
+// [WithForwardedHeaders], but only over TLS and never to an egress target.
+func WithForwardedToken(key string) Option {
+	return func(o *options) {
+		o.token = strings.ToLower(key)
+		o.tokenSet = true
+	}
+}
+
 func WithHeaders(kv ...string) Option {
 	return func(o *options) {
 		if len(kv)%2 != 0 {

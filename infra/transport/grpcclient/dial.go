@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -128,6 +129,10 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 		dialOpts = append(dialOpts, grpc.WithResolvers(resolver.NewBuilder(o.discovery, cfg.TLS.Enabled, log, o.selector)))
 	}
 
+	if o.tokenSet {
+		dialOpts = append(dialOpts, grpc.WithPerRPCCredentials(tokenCredentials{key: o.token}))
+	}
+
 	dialOpts = append(dialOpts, o.dialOptions...)
 	if o.egress != nil {
 		d := net.Dialer{ControlContext: o.egress.Control}
@@ -167,6 +172,12 @@ func validate(cfg Config, o *options, isDiscovery bool) error {
 		return errors.New("grpcclient: WithSelector needs a discovery:/// target")
 	}
 
+	if o.tokenSet {
+		if err := validateToken(cfg, o); err != nil {
+			return err
+		}
+	}
+
 	if o.retry.MaxAttempts < 0 {
 		return errors.New("grpcclient: retry max attempts must not be negative")
 	}
@@ -182,7 +193,21 @@ func validate(cfg Config, o *options, isDiscovery bool) error {
 	return cfg.validate()
 }
 
-// targetScheme returns the scheme of target as gRPC parses it, lowercased.
+func validateToken(cfg Config, o *options) error {
+	switch {
+	case o.token == "":
+		return errors.New("grpcclient: WithForwardedToken needs a key")
+	case !cfg.TLS.Enabled:
+		return errors.New("grpcclient: WithForwardedToken needs Config.TLS enabled")
+	case o.egress != nil:
+		return errors.New("grpcclient: WithForwardedToken cannot be used with WithEgressPolicy")
+	case slices.Contains(forwardKeys(o.forwarded), o.token):
+		return errors.New("grpcclient: WithForwardedToken key is also in WithForwardedHeaders")
+	}
+
+	return nil
+}
+
 func targetScheme(target string) string {
 	u, err := url.Parse(target)
 	if err != nil {
