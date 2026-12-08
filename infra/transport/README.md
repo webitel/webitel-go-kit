@@ -404,6 +404,11 @@ conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
 )
 ```
 
+With the policy `Dial` accepts only `dns:///host:port`, `passthrough:///host:port`
+and a bare `host:port` (resolved through DNS). A target with an authority, such as
+`dns://10.0.0.5:53/host:443`, or with another scheme (`unix:`, `xds:`,
+`discovery:`) fails with an error that wraps `egress.ErrDenied`.
+
 The connection above is plaintext. Headers from `WithForwardedHeaders` and
 `WithHeaders` are sent to that target too, so configure on such a connection
 only the headers the target may receive.

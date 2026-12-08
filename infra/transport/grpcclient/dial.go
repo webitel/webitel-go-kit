@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/webitel/webitel-go-kit/pkg/logging"
 
+	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 	"github.com/webitel/webitel-go-kit/infra/transport/internal/balancer"
 	"github.com/webitel/webitel-go-kit/infra/transport/internal/resolver"
 	"github.com/webitel/webitel-go-kit/infra/transport/internal/tlsconfig"
@@ -54,6 +56,12 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	isDiscovery := strings.HasPrefix(target, resolver.Scheme+":")
 	if err := validate(cfg, &o, isDiscovery); err != nil {
 		return nil, err
+	}
+	if o.egress != nil {
+		var err error
+		if target, err = egressTarget(target); err != nil {
+			return nil, err
+		}
 	}
 
 	var log *logging.Logger
@@ -151,6 +159,26 @@ func validate(cfg Config, o *options, isDiscovery bool) error {
 		return errors.New("grpcclient: retry max attempts must not be negative")
 	}
 	return cfg.validate()
+}
+
+// egressTarget returns target for a connection with an egress policy. A dns or
+// passthrough target without an authority is kept, and a bare host:port gets
+// the dns scheme. Any other target fails with an error wrapping
+// [egress.ErrDenied]: its resolver would connect past the policy, as the dns
+// resolver does to the name server of an authority.
+func egressTarget(target string) (string, error) {
+	if u, err := url.Parse(target); err == nil && (u.Scheme == "dns" || u.Scheme == "passthrough") {
+		if u.Host != "" {
+			return "", fmt.Errorf("grpcclient: %w: target %q has an authority", egress.ErrDenied, target)
+		}
+		return target, nil
+	}
+	if _, port, err := net.SplitHostPort(target); err == nil {
+		if _, err := strconv.ParseUint(port, 10, 16); err == nil {
+			return "dns:///" + target, nil
+		}
+	}
+	return "", fmt.Errorf("grpcclient: %w: target %q", egress.ErrDenied, target)
 }
 
 func tlsCredentials(c TLS) (certprovider.Provider, credentials.TransportCredentials, error) {

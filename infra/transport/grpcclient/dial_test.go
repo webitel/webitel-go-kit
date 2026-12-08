@@ -611,6 +611,55 @@ func TestDial_EgressAllowed(t *testing.T) {
 	assert.EqualValues(t, 1, served)
 }
 
+func TestEgressTarget(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+		want   string
+	}{
+		{name: "dns", target: "dns:///hooks.example:443", want: "dns:///hooks.example:443"},
+		{name: "dns upper case", target: "DNS:///hooks.example:443", want: "DNS:///hooks.example:443"},
+		{name: "dns opaque", target: "dns:hooks.example:443", want: "dns:hooks.example:443"},
+		{name: "passthrough", target: "passthrough:///10.0.0.1:443", want: "passthrough:///10.0.0.1:443"},
+		{name: "host and port", target: "hooks.example:443", want: "dns:///hooks.example:443"},
+		{name: "ipv6 and port", target: "[2001:db8::1]:443", want: "dns:///[2001:db8::1]:443"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := egressTarget(tt.target)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDial_EgressTarget(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{name: "dns with authority", target: "dns://10.0.0.5:9999/hooks.example:443"},
+		{name: "passthrough with authority", target: "passthrough://x/10.0.0.1:443"},
+		{name: "unix", target: "unix:///run/svc.sock"},
+		{name: "unix relative", target: "unix:svc.sock"},
+		{name: "unix abstract", target: "unix-abstract:svc"},
+		{name: "xds", target: "xds:///svc"},
+		{name: "discovery", target: "discovery:///storage"},
+		{name: "host without port", target: "hooks.example"},
+		{name: "named port", target: "hooks.example:https"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn, err := Dial(tt.target, Config{},
+				WithEgressPolicy(egress.Policy{}), WithDiscovery(newFakeDiscovery()))
+			if err == nil {
+				_ = conn.Close()
+			}
+			require.ErrorIs(t, err, egress.ErrDenied)
+		})
+	}
+}
+
 func TestDial_ServiceInterceptors(t *testing.T) {
 	var order []string
 	mk := func(name string) grpc.UnaryClientInterceptor {
