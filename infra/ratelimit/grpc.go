@@ -7,8 +7,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/webitel/webitel-go-kit/pkg/errors"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // // GrpcAddress [Value]
@@ -87,6 +89,25 @@ func GrpcUnaryServerInterceptor(front Handler) grpc.UnaryServerInterceptor {
 	}
 }
 
+// forbiddenError is [ErrForbidden] that a gRPC server sends as PermissionDenied
+// with the API Gateway body.
+type forbiddenError struct{}
+
+// Error returns the message of [ErrForbidden].
+func (forbiddenError) Error() string {
+	return ErrForbidden.Error()
+}
+
+// Unwrap returns [ErrForbidden].
+func (forbiddenError) Unwrap() error {
+	return ErrForbidden
+}
+
+// GRPCStatus returns the gateway status of [ErrForbidden].
+func (forbiddenError) GRPCStatus() *status.Status {
+	return errors.Status(errors.Code(ErrForbidden), errors.ID(ErrForbidden), ErrForbidden.Error())
+}
+
 // grpcRetryPushbackMS is the trailer (gRFC A6) that tells the client how long
 // to wait before the next attempt, in milliseconds.
 const grpcRetryPushbackMS = "grpc-retry-pushback-ms"
@@ -102,7 +123,7 @@ func GrpcResponse(ctx context.Context, res *Status) error {
 		if res.Allowed > 0 {
 			return nil
 		}
-		return ErrForbidden
+		return forbiddenError{}
 	}
 
 	trailer := make([]string, 0, 5*2)

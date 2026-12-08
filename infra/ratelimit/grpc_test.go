@@ -211,4 +211,18 @@ func TestGrpcUnaryServerInterceptor_TrailersOnly(t *testing.T) {
 		assert.Equal(t, []string{"1"}, md.Get(H2RetryAfter))
 		assert.Zero(t, svc.calls.Load())
 	})
+	t.Run("forbidden", func(t *testing.T) {
+		h := &staticHandler{statuses: []*Status{{}}}
+		svc := &emptyService{}
+		client := dialLimited(t, h, svc)
+
+		_, err := client.EmptyCall(context.Background(), &testpb.Empty{})
+
+		require.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.JSONEq(t,
+			`{"id":"FORBIDDEN","detail":"service: forbidden request","code":403,"status":"Forbidden"}`,
+			status.Convert(err).Message(),
+		)
+		assert.Zero(t, svc.calls.Load())
+	})
 }
