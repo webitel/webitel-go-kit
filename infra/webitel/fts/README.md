@@ -9,7 +9,7 @@ from which webitel-fts indexes them.
 `infra/pubsub/rabbitmq` satisfies it, and adds the trace context itself.
 
 ```go
-pub, err := rabbitmq.NewPublisher(conn, cfg, logger) // conn: *rabbitmq.Connection
+pub, err := rabbitmq.NewPublisher(conn, cfg, log) // conn: *rabbitmq.Connection, log: *logging.Logger
 if err != nil {
     return err
 }
@@ -36,7 +36,7 @@ JSON-encodable value.
 |---|---|---|
 | `id` | string | always a string; a number is accepted when decoding |
 | `domain_id` | number | omitted when 0 |
-| `object_name` | string | |
+| `object_name` | string | omitted when empty |
 | `date` | number | omitted when 0 |
 | `body` | object | the document; absent for `delete` |
 
