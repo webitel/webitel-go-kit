@@ -41,6 +41,7 @@ on:
           - infra/discovery/fx
           - infra/errors
           - infra/webitel/fts
+          - infra/webitel/fts/fx
           - infra/health
           - infra/health/fx
           - infra/httpproxy
