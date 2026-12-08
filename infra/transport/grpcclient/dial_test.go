@@ -224,6 +224,24 @@ func TestDial_Validation(t *testing.T) {
 			wantErr: "read CA",
 		},
 		{
+			name:    "negative timeout",
+			target:  "passthrough:///x",
+			cfg:     Config{Timeout: -time.Second},
+			wantErr: "Config.Timeout must not be negative",
+		},
+		{
+			name:    "negative max recv msg size",
+			target:  "passthrough:///x",
+			cfg:     Config{MaxRecvMsgSize: -1},
+			wantErr: "Config.MaxRecvMsgSize must not be negative",
+		},
+		{
+			name:    "server name without tls",
+			target:  "passthrough:///x",
+			cfg:     Config{TLS: TLS{ServerName: "storage"}},
+			wantErr: "Config.TLS.ServerName needs TLS enabled",
+		},
+		{
 			name:    "negative attempts",
 			target:  "passthrough:///x",
 			opts:    []Option{WithRetry(RetryPolicy{MaxAttempts: -1})},
