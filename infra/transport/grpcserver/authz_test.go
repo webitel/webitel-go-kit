@@ -267,6 +267,86 @@ func TestNew_Authz(t *testing.T) {
 			opts: []Option{WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: []AuthzRule{gateway}})},
 		},
 		{
+			name: "service method rule without principals under client certificate required",
+			cfg:  tlsCfg(ClientCertRequire),
+			opts: []Option{
+				WithServiceMethods("/pkg.S/M"),
+				WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: []AuthzRule{{Name: "api", Methods: []string{"/pkg.S/*"}}}}),
+			},
+		},
+		{
+			name: "rule without principals that does not cover service method",
+			cfg:  tlsCfg(ClientCertVerifyIfGiven),
+			opts: []Option{
+				WithServiceMethods("/pkg.S/M"),
+				WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: []AuthzRule{
+					gateway,
+					{Name: "api", Principals: []string{""}, Methods: []string{"/pkg.S/N", "/pkg.Other/*"}},
+				}}),
+			},
+		},
+		{
+			name: "spec example of service methods",
+			cfg:  tlsCfg(ClientCertVerifyIfGiven),
+			opts: []Option{
+				WithServiceMethods("/webitel.kb.service.Indexing/ResolveSpaceEmbedding"),
+				WithAuthzPolicy(AuthzPolicy{
+					Name: "webitel-kb",
+					Allow: []AuthzRule{
+						{Name: "indexing", Principals: []string{"webitel-kb-indexer"}, Methods: []string{"/webitel.kb.service.Indexing/*"}},
+						{Name: "api", Methods: []string{"/webitel.kb.Articles/*", "/webitel.kb.Spaces/*"}},
+					},
+				}),
+			},
+		},
+		{
+			name: "service methods without TLS",
+			cfg:  Config{Addr: ":0"},
+			opts: []Option{
+				WithServiceMethods("/pkg.S/M"),
+				WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: []AuthzRule{api}}),
+			},
+			wantErr: "grpcserver: WithServiceMethods requires TLS with client certificates",
+		},
+		{
+			name: "service methods without client certificates",
+			cfg:  tlsCfg(ClientCertNone),
+			opts: []Option{
+				WithServiceMethods("/pkg.S/M"),
+				WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: []AuthzRule{api}}),
+			},
+			wantErr: "grpcserver: WithServiceMethods requires TLS with client certificates",
+		},
+		{
+			name: "service method rule matches call without certificate",
+			cfg:  tlsCfg(ClientCertVerifyIfGiven),
+			opts: []Option{
+				WithServiceMethods("/pkg.S/M"),
+				WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: []AuthzRule{
+					{Name: "anon", Principals: []string{"im-gateway", ""}, Methods: []string{"/pkg.S/M"}},
+				}}),
+			},
+			wantErr: `grpcserver: WithAuthzPolicy: rule "anon" allows calls without a client certificate to service method "/pkg.S/M"`,
+		},
+		{
+			name: "service method rule without principals or methods under client certificate if given",
+			cfg:  tlsCfg(ClientCertVerifyIfGiven),
+			opts: []Option{
+				WithServiceMethods("/pkg.S/M"),
+				WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: []AuthzRule{gateway, {Name: "any"}}}),
+			},
+			wantErr: `grpcserver: WithAuthzPolicy: rule "any" allows calls without a client certificate to service method "/pkg.S/M"`,
+		},
+		{
+			name: "service method rule without principals under client certificate if given",
+			cfg:  tlsCfg(ClientCertVerifyIfGiven),
+			opts: []Option{
+				WithServiceMethods("/pkg.S/M"),
+				WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: []AuthzRule{{Name: "api", Methods: []string{"/pkg.S/*"}}}}),
+			},
+			wantErr: `grpcserver: WithAuthzPolicy: rule "api" allows calls without a client certificate to service method "/pkg.S/M"`,
+		},
+		{
 			name:    "service methods without policy",
 			cfg:     Config{Addr: ":0"},
 			opts:    []Option{WithServiceMethods("/pkg.S/M")},

@@ -79,9 +79,13 @@ func authzRulesJSON(rules []AuthzRule) []authzRuleJSON {
 	return out
 }
 
-// newAuthz checks p against the TLS settings t and returns its interceptor.
-func newAuthz(p AuthzPolicy, t TLS) (*authz.StaticInterceptor, error) {
+// newAuthz checks p against the TLS settings t and the service methods of
+// [WithServiceMethods] and returns its interceptor.
+func newAuthz(p AuthzPolicy, t TLS, serviceMethods []string) (*authz.StaticInterceptor, error) {
 	if err := checkAuthzRules(p, t); err != nil {
+		return nil, fmt.Errorf("grpcserver: WithAuthzPolicy: %w", err)
+	}
+	if err := checkServiceRules(p, t, serviceMethods); err != nil {
 		return nil, fmt.Errorf("grpcserver: WithAuthzPolicy: %w", err)
 	}
 	policy, err := authzJSON(p)
@@ -118,6 +122,36 @@ func checkAuthzRules(p AuthzPolicy, t TLS) error {
 		}
 	}
 	return nil
+}
+
+// checkServiceRules returns an error for an Allow rule that covers one of
+// serviceMethods and matches a call without a client certificate: its
+// Principals contain "", or it has no Principals and t accepts calls without
+// a certificate. Auth skips service methods, so such a rule lets anyone call
+// them.
+func checkServiceRules(p AuthzPolicy, t TLS, serviceMethods []string) error {
+	for _, m := range serviceMethods {
+		for _, r := range p.Allow {
+			if !ruleCovers(r, m) {
+				continue
+			}
+			if slices.Contains(r.Principals, "") ||
+				(len(r.Principals) == 0 && t.ClientAuth != ClientCertRequire) {
+				return fmt.Errorf("rule %q allows calls without a client certificate to service method %q", r.Name, m)
+			}
+		}
+	}
+	return nil
+}
+
+// ruleCovers reports whether r matches the full method m by method: r has no
+// Methods, lists m, or lists the "/pkg.Service/*" of m.
+func ruleCovers(r AuthzRule, m string) bool {
+	if len(r.Methods) == 0 {
+		return true
+	}
+	wildcard := m[:strings.LastIndex(m, "/")+1] + "*"
+	return slices.Contains(r.Methods, m) || slices.Contains(r.Methods, wildcard)
 }
 
 // isServiceWildcard reports whether m is "/pkg.Service/*".

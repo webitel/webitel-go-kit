@@ -95,10 +95,13 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	if err := checkMethods("WithServiceMethods", o.serviceMethods); err != nil {
 		return nil, err
 	}
+	if len(o.serviceMethods) > 0 && (!cfg.TLS.Enabled || cfg.TLS.ClientAuth == ClientCertNone) {
+		return nil, errors.New("grpcserver: WithServiceMethods requires TLS with client certificates")
+	}
 	var policy *authz.StaticInterceptor
 	if o.authz != nil {
 		var err error
-		if policy, err = newAuthz(*o.authz, cfg.TLS); err != nil {
+		if policy, err = newAuthz(*o.authz, cfg.TLS, o.serviceMethods); err != nil {
 			return nil, err
 		}
 	}
