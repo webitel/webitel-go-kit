@@ -6,10 +6,9 @@
 //	fx.New(
 //		healthfx.Module(healthfx.Config{HTTPAddr: cfg.Health.Addr}),
 //		discoveryfx.Module(discoveryfx.Config{
-//			Addr:      cfg.Consul.Addr,
-//			Name:      model.ServiceName,
-//			Version:   model.Version,
-//			Endpoints: []string{"grpc://" + cfg.Service.Addr},
+//			Addr:    cfg.Consul.Addr,
+//			Name:    model.ServiceName,
+//			Version: model.Version,
 //		}),
 //		// ... servers and dependencies ...
 //		healthfx.Shutdown(), // last, so the drain runs before Deregister
@@ -23,6 +22,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"slices"
 	"time"
 
 	"go.uber.org/fx"
@@ -38,13 +39,15 @@ const DefaultTimeout = 30 * time.Second
 // Config describes the Consul agent and the service instance to register.
 // Zero optional fields take their defaults.
 type Config struct {
+	// ID defaults to discovery.GenerateInstanceID(Name).
+	ID string
 	// Addr is the address of the Consul agent.
 	Addr string
 	// Name is the service name. It is required and also seeds the instance ID.
 	Name    string
 	Version string
-	// Endpoints are URLs of the service, such as "grpc://10.0.0.1:8080". The
-	// first one is the address Consul checks.
+	// Endpoints are URLs of the service, such as "grpc://10.0.0.1:8080", followed by the
+	// sorted "discovery.endpoints" fx group. The first one is the address Consul checks.
 	Endpoints []string
 	Metadata  map[string]string
 	// Timeout defaults to DefaultTimeout.
@@ -62,15 +65,16 @@ func (c Config) withDefaults() Config {
 type params struct {
 	fx.In
 
-	Log       *slog.Logger
-	Lifecycle fx.Lifecycle
-	Health    *health.Registry `optional:"true"`
+	Log    *slog.Logger
+	Health *health.Registry `optional:"true"`
 }
 
 // Module provides discovery.DiscoveryProvider and registers the instance on
 // the application's start. It needs a *slog.Logger in the graph. With a
 // *health.Registry in the graph the TTL heartbeat reports its readiness;
 // without one it always reports pass.
+//
+// The "discovery.endpoints" functions are called after the start hooks of their constructors.
 //
 // The instance is deregistered on stop. The hook is added before any root
 // level fx.Invoke runs, so healthfx.Shutdown drains the node before it.
@@ -81,8 +85,101 @@ func Module(cfg Config) fx.Option {
 		fx.Provide(func(p params) (discovery.DiscoveryProvider, error) {
 			return build(cfg, p)
 		}),
-		fx.Invoke(func(discovery.DiscoveryProvider) {}),
+		fx.Invoke(func(in registerParams) {
+			register(cfg, in)
+		}),
 	)
+}
+
+type registerParams struct {
+	fx.In
+
+	Provider  discovery.DiscoveryProvider
+	Endpoints []discovery.Endpoint `group:"discovery.endpoints"`
+	Lifecycle fx.Lifecycle
+}
+
+func register(cfg Config, in registerParams) {
+	id := cfg.ID
+	if id == "" {
+		id = discovery.GenerateInstanceID(cfg.Name)
+	}
+
+	var si *discovery.ServiceInstance
+
+	in.Lifecycle.Append(fx.Hook{
+		OnStart: func(ctx context.Context) error {
+			resolved := make([]string, 0, len(in.Endpoints))
+
+			for _, resolve := range in.Endpoints {
+				endpoint, err := resolve()
+				if err != nil {
+					return fmt.Errorf("discoveryfx: resolve endpoint: %w", err)
+				}
+
+				resolved = append(resolved, endpoint)
+			}
+
+			// fx shuffles value groups; sorting keeps the primary address stable.
+			slices.Sort(resolved)
+
+			endpoints := append(slices.Clone(cfg.Endpoints), resolved...)
+
+			if err := checkEndpoints(endpoints); err != nil {
+				return err
+			}
+
+			instance := &discovery.ServiceInstance{
+				Id:        id,
+				Name:      cfg.Name,
+				Version:   cfg.Version,
+				Metadata:  cfg.Metadata,
+				Endpoints: endpoints,
+			}
+
+			if err := in.Provider.Register(ctx, instance); err != nil {
+				return fmt.Errorf("discoveryfx: register %s: %w", id, err)
+			}
+
+			si = instance
+
+			return nil
+		},
+		OnStop: func(ctx context.Context) error {
+			if si == nil {
+				return nil
+			}
+
+			if err := in.Provider.Deregister(ctx, si); err != nil {
+				return fmt.Errorf("discoveryfx: deregister %s: %w", id, err)
+			}
+
+			return nil
+		},
+	})
+}
+
+func checkEndpoints(endpoints []string) error {
+	if len(endpoints) == 0 {
+		return errors.New("discoveryfx: no endpoints to register: set Config.Endpoints or provide the discovery.endpoints group")
+	}
+
+	seen := make(map[string]string, len(endpoints))
+
+	for _, endpoint := range endpoints {
+		u, err := url.Parse(endpoint)
+		if err != nil {
+			return fmt.Errorf("discoveryfx: parse endpoint %q: %w", endpoint, err)
+		}
+
+		if prev, ok := seen[u.Scheme]; ok {
+			return fmt.Errorf("discoveryfx: endpoints %q and %q share the scheme %q", prev, endpoint, u.Scheme)
+		}
+
+		seen[u.Scheme] = endpoint
+	}
+
+	return nil
 }
 
 func build(cfg Config, p params) (discovery.DiscoveryProvider, error) {
@@ -103,31 +200,6 @@ func build(cfg Config, p params) (discovery.DiscoveryProvider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create discovery provider: %w", err)
 	}
-
-	si := &discovery.ServiceInstance{
-		Id:        discovery.GenerateInstanceID(cfg.Name),
-		Name:      cfg.Name,
-		Version:   cfg.Version,
-		Metadata:  cfg.Metadata,
-		Endpoints: cfg.Endpoints,
-	}
-
-	p.Lifecycle.Append(fx.Hook{
-		OnStart: func(ctx context.Context) error {
-			if err := provider.Register(ctx, si); err != nil {
-				return fmt.Errorf("register %s in discovery: %w", si.Id, err)
-			}
-
-			return nil
-		},
-		OnStop: func(ctx context.Context) error {
-			if err := provider.Deregister(ctx, si); err != nil {
-				return fmt.Errorf("deregister %s from discovery: %w", si.Id, err)
-			}
-
-			return nil
-		},
-	})
 
 	return provider, nil
 }

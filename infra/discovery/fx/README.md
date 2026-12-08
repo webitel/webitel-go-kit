@@ -21,7 +21,6 @@ fx.New(
         Addr:      cfg.Consul.Addr,
         Name:      model.ServiceName,
         Version:   model.Version,
-        Endpoints: []string{"grpc://" + cfg.Service.Addr},
         Metadata: map[string]string{
             "commit":         model.Commit,
             "commitDate":     model.CommitDate,
@@ -35,9 +34,24 @@ fx.New(
 ```
 
 `Name` is required: the instance ID is built from it (`discovery.GenerateInstanceID`).
-The first endpoint is the address Consul checks. `Timeout` for Consul calls
+`ID` overrides the generated ID. `Timeout` for Consul calls
 defaults to `DefaultTimeout` (30s). No separate `fx.Invoke` is needed to build
 the provider — the module does it itself.
+
+## Endpoints
+
+Servers add their URLs to the `discovery.endpoints` fx group (`transportfx.Server`
+does it). The module registers them, sorted, after the static `Config.Endpoints`.
+Consul checks the first endpoint, so put the one to check in `Config.Endpoints`.
+
+```go
+fx.Provide(fx.Annotate(
+    func() discovery.Endpoint {
+        return func() (string, error) { return "grpc://10.0.0.7:9000", nil }
+    },
+    fx.ResultTags(`group:"discovery.endpoints"`),
+))
+```
 
 ## Readiness
 
