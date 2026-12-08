@@ -41,7 +41,7 @@ func (e *Error) Unwrap() error {
 	return ErrFloodWait
 }
 
-// GRPCStatus implements grpc.FromError(err).(*Status)
+// GRPCStatus returns the gateway status of [ErrFloodWait].
 func (e *Error) GRPCStatus() *status.Status {
-	return errors.Status(codes.ResourceExhausted, "FLOOD_WAIT", ErrFloodWait.Error())
+	return errors.Status(errors.Code(ErrFloodWait), errors.ID(ErrFloodWait), ErrFloodWait.Error())
 }
