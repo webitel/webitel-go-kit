@@ -40,13 +40,9 @@ on:
           - infra/discovery
           - infra/discovery/fx
           - infra/errors
-          - infra/webitel/fts
-          - infra/webitel/fts/fx
           - infra/health
           - infra/health/fx
           - infra/httpproxy
-          - infra/webitel/logger
-          - infra/webitel/logger/fx
           - infra/otel
           - infra/pgw
           - infra/pgw/fx
@@ -58,6 +54,10 @@ on:
           - infra/transport
           - infra/webitel/auth
           - infra/webitel/auth/fx
+          - infra/webitel/fts
+          - infra/webitel/fts/fx
+          - infra/webitel/logger
+          - infra/webitel/logger/fx
           - pkg/cache
           - pkg/errors
           - pkg/etag
