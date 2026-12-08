@@ -126,6 +126,15 @@ func TestAuth(t *testing.T) {
 			wantUser:  true,
 		},
 		{
+			name:      "token in stream",
+			opts:      func(fn AuthFunc) []Option { return []Option{WithAuth(fn)} },
+			token:     "ok",
+			call:      stream,
+			wantCode:  codes.OK,
+			wantCalls: 1,
+			wantUser:  true,
+		},
+		{
 			name:      "nil context",
 			opts:      func(fn AuthFunc) []Option { return []Option{WithAuth(fn)} },
 			token:     "nil-context",
@@ -201,6 +210,12 @@ func TestAuth(t *testing.T) {
 						user.Store(v)
 					}
 					return &testgrpc.SimpleResponse{}, nil
+				},
+				streamingOutputCall: func(_ *testgrpc.StreamingOutputCallRequest, ss grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
+					if v, ok := ss.Context().Value(userKey{}).(string); ok {
+						user.Store(v)
+					}
+					return ss.Send(&testgrpc.StreamingOutputCallResponse{})
 				},
 			}
 			var impl testgrpc.TestServiceServer = svc

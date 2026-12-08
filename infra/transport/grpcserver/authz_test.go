@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	unaryCallMethod = "/grpc.testing.TestService/UnaryCall"
-	emptyCallMethod = "/grpc.testing.TestService/EmptyCall"
+	unaryCallMethod  = "/grpc.testing.TestService/UnaryCall"
+	emptyCallMethod  = "/grpc.testing.TestService/EmptyCall"
+	streamCallMethod = "/grpc.testing.TestService/StreamingOutputCall"
 )
 
 func TestAuthzPolicyJSON(t *testing.T) {
@@ -97,7 +98,7 @@ func TestAuthz(t *testing.T) {
 	gateway, delivery, anonymous := clientCreds("im-gateway"), clientCreds("im-delivery"), clientCreds("")
 
 	allow := []AuthzRule{
-		{Name: "gateway", Principals: []string{"im-gateway"}, Methods: []string{unaryCallMethod}},
+		{Name: "gateway", Principals: []string{"im-gateway"}, Methods: []string{unaryCallMethod, streamCallMethod}},
 		{Name: "anon", Principals: []string{""}, Methods: []string{emptyCallMethod}},
 	}
 	deny := []AuthzRule{{Name: "block", Principals: []string{"im-gateway"}, Methods: []string{unaryCallMethod}}}
@@ -111,6 +112,10 @@ func TestAuthz(t *testing.T) {
 	}
 	stream := func(ctx context.Context, conn *grpc.ClientConn) error {
 		return streamCall(ctx, testgrpc.NewTestServiceClient(conn))
+	}
+	unimplemented := func(ctx context.Context, conn *grpc.ClientConn) error {
+		_, err := testgrpc.NewTestServiceClient(conn).UnimplementedCall(ctx, &testgrpc.Empty{})
+		return err
 	}
 	healthCall := func(ctx context.Context, conn *grpc.ClientConn) error {
 		_, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
@@ -133,6 +138,7 @@ func TestAuthz(t *testing.T) {
 	tests := []struct {
 		name     string
 		deny     []AuthzRule
+		opts     []Option // after the defaults of the test
 		creds    credentials.TransportCredentials
 		call     func(context.Context, *grpc.ClientConn) error
 		wantCode codes.Code
@@ -143,6 +149,19 @@ func TestAuthz(t *testing.T) {
 			creds:    gateway,
 			call:     unary,
 			wantCode: codes.OK,
+		},
+		{
+			name:     "allowed peer calls service stream",
+			creds:    gateway,
+			call:     stream,
+			wantCode: codes.OK,
+		},
+		{
+			name:     "other peer calls service stream",
+			creds:    delivery,
+			call:     stream,
+			wantCode: codes.PermissionDenied,
+			wantMsg:  deniedMsg,
 		},
 		{
 			name:     "other peer calls service method",
@@ -174,7 +193,7 @@ func TestAuthz(t *testing.T) {
 		{
 			name:     "method in no rule",
 			creds:    gateway,
-			call:     stream,
+			call:     unimplemented,
 			wantCode: codes.PermissionDenied,
 			wantMsg:  deniedMsg,
 		},
@@ -182,6 +201,36 @@ func TestAuthz(t *testing.T) {
 			name:     "deny rule",
 			deny:     deny,
 			creds:    gateway,
+			call:     unary,
+			wantCode: codes.PermissionDenied,
+			wantMsg:  deniedMsg,
+		},
+		{
+			name:     "no certificate calls allowed public method",
+			opts:     []Option{WithPublicMethods(emptyCallMethod)},
+			creds:    anonymous,
+			call:     empty,
+			wantCode: codes.OK,
+		},
+		{
+			name:     "peer calls public method the policy does not allow",
+			opts:     []Option{WithPublicMethods(emptyCallMethod)},
+			creds:    delivery,
+			call:     empty,
+			wantCode: codes.PermissionDenied,
+			wantMsg:  deniedMsg,
+		},
+		{
+			name:     "without auth, no certificate calls allowed method",
+			opts:     []Option{WithoutAuth()},
+			creds:    anonymous,
+			call:     empty,
+			wantCode: codes.OK,
+		},
+		{
+			name:     "without auth, other peer calls service method",
+			opts:     []Option{WithoutAuth()},
+			creds:    delivery,
 			call:     unary,
 			wantCode: codes.PermissionDenied,
 			wantMsg:  deniedMsg,
@@ -212,13 +261,17 @@ func TestAuthz(t *testing.T) {
 					ClientAuth: ClientCertVerifyIfGiven,
 				},
 			}
-			s, err := New(cfg,
+			s, err := New(cfg, append([]Option{
 				WithAuth(rejectAll),
-				WithServiceMethods(unaryCallMethod),
+				WithServiceMethods(unaryCallMethod, streamCallMethod),
 				WithAuthzPolicy(AuthzPolicy{Name: "svc", Allow: allow, Deny: tt.deny}),
-			)
+			}, tt.opts...)...)
 			require.NoError(t, err)
-			testgrpc.RegisterTestServiceServer(s, &testService{})
+			testgrpc.RegisterTestServiceServer(s, &testService{
+				streamingOutputCall: func(_ *testgrpc.StreamingOutputCallRequest, ss grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error {
+					return ss.Send(&testgrpc.StreamingOutputCallResponse{})
+				},
+			})
 			healthpb.RegisterHealthServer(s, grpchealth.NewServer())
 			require.NoError(t, s.Start(t.Context()))
 			t.Cleanup(func() { _ = s.Stop(context.Background()) })

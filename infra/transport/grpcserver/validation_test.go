@@ -3,6 +3,7 @@ package grpcserver
 import (
 	"context"
 	"fmt"
+	"io"
 	"testing"
 
 	validatepb "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
@@ -91,7 +92,7 @@ func TestViolationsDetail(t *testing.T) {
 }
 
 func TestValidation(t *testing.T) {
-	const detailWant = "valid email address"
+	const detailWant = "message: must be a valid email address"
 
 	unary := func(msg string) func(context.Context, testvalidatev1.TestValidateServiceClient) error {
 		return func(ctx context.Context, c testvalidatev1.TestValidateServiceClient) error {
@@ -114,10 +115,12 @@ func TestValidation(t *testing.T) {
 		name      string
 		call      func(context.Context, testvalidatev1.TestValidateServiceClient) error
 		wantInval bool
+		wantErr   error // of a valid call
 	}{
 		{name: "unary invalid", call: unary("not-an-email"), wantInval: true},
 		{name: "stream invalid", call: stream("not-an-email"), wantInval: true},
 		{name: "unary valid", call: unary("a@b.co")},
+		{name: "stream valid", call: stream("a@b.co"), wantErr: io.EOF},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -128,14 +131,13 @@ func TestValidation(t *testing.T) {
 			err := tt.call(t.Context(), c)
 			st := status.Convert(err)
 			if !tt.wantInval {
-				require.NoError(t, err)
+				require.Equal(t, tt.wantErr, err)
 				return
 			}
 			require.Equal(t, codes.InvalidArgument, st.Code(), "error: %v", err)
 			e := errors.FromStatus(st)
 			assert.Equal(t, IDBadArgs, errors.ID(e))
-			assert.Contains(t, e.Error(), "message: ")
-			assert.Contains(t, e.Error(), detailWant)
+			assert.Equal(t, detailWant, e.Error())
 			assert.Empty(t, st.Details())
 
 			records := componentRecords(rec)

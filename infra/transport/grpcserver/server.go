@@ -204,9 +204,9 @@ func (s *Server) interceptors() ([]grpc.UnaryServerInterceptor, []grpc.StreamSer
 		stream = append(stream, streamAuthz)
 	}
 	if !s.opts.auth.off {
-		unaryAuth, streamAuth := s.authInterceptors()
-		unary = append(unary, unaryAuth)
-		stream = append(stream, streamAuth)
+		authUnary, authStream := s.authInterceptors()
+		unary = append(unary, authUnary)
+		stream = append(stream, authStream)
 	}
 	unaryValidation, streamValidation := s.validationInterceptors()
 	unary = append(unary, unaryValidation)
