@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -277,7 +276,7 @@ func TestServer_StartStopOrder(t *testing.T) {
 				s        *grpcserver.Server
 				dialErrs = make(chan error, 8)
 				draining = make(chan bool, 8)
-				regAddr  = make(chan string, 1)
+				regAddr  = make(chan string, 8)
 			)
 
 			agent := newAgent(t)
@@ -341,8 +340,8 @@ func TestServer_StartStopOrder(t *testing.T) {
 
 			endpoint, err := s.Endpoint()
 			require.NoError(t, err)
-			assert.Equal(t, endpoint, <-regAddr)
-			require.NoError(t, <-dialErrs, "server must listen before it is registered")
+			assert.Equal(t, receive(t, regAddr), endpoint)
+			require.NoError(t, receive(t, dialErrs), "server must listen before it is registered")
 
 			// The stream is open when the application stops.
 			ctx, cancel := context.WithCancel(t.Context())
@@ -350,13 +349,13 @@ func TestServer_StartStopOrder(t *testing.T) {
 
 			stream, err := dial(t, strings.TrimPrefix(endpoint, "grpc://")).StreamingOutputCall(ctx, &testgrpc.StreamingOutputCallRequest{})
 			require.NoError(t, err)
-			<-streaming
+			receive(t, streaming)
 
 			app.RequireStop()
 
-			assert.False(t, <-draining, "deregister must run before the drain")
-			require.NoError(t, <-dialErrs, "server must still answer on deregister")
-			assert.True(t, <-streamDraining, "drain must run before the server stops")
+			assert.False(t, receive(t, draining), "deregister must run before the drain")
+			require.NoError(t, receive(t, dialErrs), "server must still answer on deregister")
+			assert.True(t, receive(t, streamDraining), "drain must run before the server stops")
 
 			_, err = stream.Recv()
 			require.Error(t, err)
@@ -364,8 +363,24 @@ func TestServer_StartStopOrder(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 
-			assert.Equal(t, []string{"register", "deregister", "handler-exit"}, slices.Compact(events))
+			assert.Equal(t, []string{"register", "deregister", "handler-exit"}, events)
 		})
+	}
+}
+
+// receive fails the test if ch yields nothing within five seconds.
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatal("no value received")
+
+		var zero T
+
+		return zero
 	}
 }
 
