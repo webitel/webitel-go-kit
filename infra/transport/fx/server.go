@@ -46,8 +46,8 @@ type serverResult struct {
 // the graph. Without an AuthFunc and without grpcserver.WithoutAuth the
 // application fails to build.
 //
-// If the server stops serving before the application stops, the module logs
-// the error and calls fx.Shutdowner with exit code 1.
+// If the server stops serving before the application stops, the module calls
+// fx.Shutdowner with exit code 1; grpcserver logs the serve error.
 func Server(cfg grpcserver.Config, opts ...grpcserver.Option) fx.Option {
 	return fx.Options(
 		fx.Provide(func(p serverParams) (serverResult, error) {
@@ -136,7 +136,7 @@ func watch(s *grpcserver.Server, log *logging.Logger, sd fx.Shutdowner, stopping
 	}
 
 	ctx := context.Background()
-	log.ErrorCtx(ctx, "grpc server stopped serving; shutting down", logging.Err(s.Err()))
+	log.InfoCtx(ctx, "grpc server stopped serving; shutting down")
 
 	if err := sd.Shutdown(fx.ExitCode(1)); err != nil {
 		log.ErrorCtx(ctx, "request application shutdown", logging.Err(err))

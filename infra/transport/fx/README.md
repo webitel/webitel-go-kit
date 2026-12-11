@@ -110,8 +110,8 @@ and cuts the stop short.
 
 ## Exit on a failed server
 
-When `Serve` fails before the application stops, the module logs the error and
-calls `fx.Shutdowner` with exit code 1. That works only if `main` waits for the
+When `Serve` fails before the application stops, `grpcserver` logs the error
+and the module calls `fx.Shutdowner` with exit code 1. That works only if `main` waits for the
 application with `app.Run()`:
 
 ```go
