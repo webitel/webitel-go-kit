@@ -60,7 +60,7 @@ func dialConn(
 
 	conn, err := grpcclient.Dial(target, cfg, all...)
 	if err != nil {
-		return nil, fmt.Errorf("transportfx: %w", err)
+		return nil, fmt.Errorf("transportfx: conn %q: %w", target, err)
 	}
 
 	lc.Append(fx.Hook{

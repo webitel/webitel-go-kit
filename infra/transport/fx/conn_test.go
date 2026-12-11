@@ -2,6 +2,7 @@ package transportfx
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -165,6 +166,7 @@ func TestConn_DiscoveryFromGraph(t *testing.T) {
 
 		require.Error(t, app.Err())
 		assert.Contains(t, app.Err().Error(), "WithDiscovery")
+		assert.Contains(t, app.Err().Error(), strconv.Quote(target))
 	})
 }
 
