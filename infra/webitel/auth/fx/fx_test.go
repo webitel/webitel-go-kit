@@ -43,7 +43,6 @@ func TestModule_Lifecycle(t *testing.T) {
 	}{
 		{name: "defaults"},
 		{name: "custom", cfg: Config{Service: "other.app", CacheSize: 5, CallTimeout: time.Second}},
-		{name: "tls", cfg: Config{TLS: grpcclient.TLS{}}},
 		{name: "cache ttl", cfg: Config{CacheTTL: 30 * time.Second}},
 		{name: "cache disabled", cfg: Config{DisableCache: true}},
 	}
@@ -127,9 +126,14 @@ func TestModule_TransportServer(t *testing.T) {
 func TestModule_ClosesOnStop(t *testing.T) {
 	var c *auth.Client
 
-	app := fxtest.New(t, supplyDiscovery(), Module(Config{}, nil), fx.Populate(&c))
+	app := fxtest.New(t, supplyDiscovery(), Module(Config{DisableCache: true}, nil), fx.Populate(&c))
 	app.RequireStart().RequireStop()
 
-	_, err := c.Authenticate(t.Context())
-	require.Error(t, err)
+	_, err := c.Session(t.Context(), "t")
+	require.ErrorIs(t, err, auth.ErrUnavailable)
+}
+
+func TestModule_TLSPassedToDial(t *testing.T) {
+	app := fx.New(fx.NopLogger, supplyDiscovery(), Module(Config{TLS: grpcclient.TLS{Enabled: true}}, nil))
+	require.ErrorContains(t, app.Err(), "ca is required")
 }
