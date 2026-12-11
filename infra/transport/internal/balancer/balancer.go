@@ -7,15 +7,20 @@ package balancer
 import (
 	"errors"
 	"math/rand/v2"
+	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/balancer"
 	"google.golang.org/grpc/balancer/endpointsharding"
 	"google.golang.org/grpc/balancer/pickfirst"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	estats "google.golang.org/grpc/experimental/stats"
+	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
@@ -122,6 +127,8 @@ type child struct {
 	state    connectivity.State
 	picker   balancer.Picker
 	exitIdle func()
+	// attrs name the endpoint on the attempt span.
+	attrs []attribute.KeyValue
 }
 
 var errNoInstances = errors.New("no instances")
@@ -154,6 +161,7 @@ func newPicker(states []endpointsharding.ChildState, sel discovery.Selector) *pi
 			state:    s.State.ConnectivityState,
 			picker:   s.State.Picker,
 			exitIdle: s.ExitIdle,
+			attrs:    endpointAttrs(s.Endpoint),
 		}
 
 		p.all = append(p.all, c)
@@ -182,6 +190,26 @@ func childInstance(s endpointsharding.ChildState) (*discovery.ServiceInstance, b
 	}
 
 	return &discovery.ServiceInstance{Endpoints: []string{addr}}, false
+}
+
+// endpointAttrs returns server.address and server.port of the first address
+// of the endpoint, or nil if it has none or is not host:port.
+func endpointAttrs(e resolver.Endpoint) []attribute.KeyValue {
+	if len(e.Addresses) == 0 {
+		return nil
+	}
+
+	host, portStr, err := net.SplitHostPort(e.Addresses[0].Addr)
+	if err != nil {
+		return nil
+	}
+
+	attrs := []attribute.KeyValue{attribute.String("server.address", host)}
+	if port, err := strconv.Atoi(portStr); err == nil {
+		attrs = append(attrs, attribute.Int("server.port", port))
+	}
+
+	return attrs
 }
 
 // apply narrows xs by ctxSel, if not nil, then by the picker selector, if
@@ -229,7 +257,16 @@ func (p *picker) Pick(info balancer.PickInfo) (balancer.PickResult, error) {
 	}
 
 	if len(cands) > 0 {
-		return cands[p.next.Add(1)%uint32(len(cands))].picker.Pick(info)
+		c := cands[p.next.Add(1)%uint32(len(cands))]
+
+		res, err := c.picker.Pick(info)
+		if err == nil {
+			if span := trace.SpanFromContext(info.Ctx); span.IsRecording() {
+				span.SetAttributes(c.attrs...)
+			}
+		}
+
+		return res, err
 	}
 
 	if len(p.all) == 0 {

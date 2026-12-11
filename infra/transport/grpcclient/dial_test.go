@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,10 +17,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -904,6 +908,50 @@ func TestDial_SelectorMetricsEgress(t *testing.T) {
 	require.NoError(t, call(t.Context(), c))
 	assert.Empty(t, selectorMetric[int64](t, reader, "grpc.lb.selector.failed_picks"))
 	assert.Empty(t, selectorMetric[int64](t, reader, "grpc.lb.selector.endpoints"))
+}
+
+func TestDial_AttemptSpanInstance(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	orig := otel.GetTracerProvider()
+
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(orig)
+
+		_ = tp.Shutdown(context.Background())
+	})
+
+	addr := startServer(t, &testService{})
+
+	d := newFakeDiscovery()
+	d.updates <- []*discovery.ServiceInstance{instance("a", addr)}
+
+	c := dial(t, "discovery:///svc", Config{}, WithDiscovery(d))
+	require.NoError(t, call(t.Context(), c))
+
+	host, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+
+	var found bool
+
+	for _, span := range rec.Ended() {
+		if !strings.HasPrefix(span.Name(), "Attempt.") {
+			continue
+		}
+
+		found = true
+
+		got := map[string]attribute.Value{}
+		for _, kv := range span.Attributes() {
+			got[string(kv.Key)] = kv.Value
+		}
+
+		assert.Equal(t, host, got["server.address"].AsString())
+		assert.Equal(t, port, strconv.FormatInt(got["server.port"].AsInt64(), 10))
+	}
+
+	assert.True(t, found, "attempt span")
 }
 
 func TestEgressTarget(t *testing.T) {
