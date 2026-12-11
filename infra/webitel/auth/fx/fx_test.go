@@ -1,16 +1,25 @@
 package authfx
 
 import (
-	"crypto/tls"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
+	"go.uber.org/goleak"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
+	transportfx "github.com/webitel/webitel-go-kit/infra/transport/fx"
+	"github.com/webitel/webitel-go-kit/infra/transport/grpcclient"
+	"github.com/webitel/webitel-go-kit/infra/transport/grpcserver"
 	"github.com/webitel/webitel-go-kit/infra/webitel/auth"
 )
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
+}
 
 // fakeDiscovery is never called: gRPC builds the resolver on the first RPC, and
 // the tests make none.
@@ -34,7 +43,7 @@ func TestModule_Lifecycle(t *testing.T) {
 	}{
 		{name: "defaults"},
 		{name: "custom", cfg: Config{Service: "other.app", CacheSize: 5, CallTimeout: time.Second}},
-		{name: "tls", cfg: Config{TLS: &tls.Config{MinVersion: tls.VersionTLS12}}},
+		{name: "tls", cfg: Config{TLS: grpcclient.TLS{}}},
 		{name: "cache ttl", cfg: Config{CacheTTL: 30 * time.Second}},
 		{name: "cache disabled", cfg: Config{DisableCache: true}},
 	}
@@ -85,4 +94,42 @@ func TestModule_RejectsBadAPI(t *testing.T) {
 	if app.Err() == nil {
 		t.Error("an invalid WebitelAPI must fail at startup")
 	}
+}
+
+func TestModule_AuthFunc(t *testing.T) {
+	t.Run("provided with webitelAPI", func(t *testing.T) {
+		var fn grpcserver.AuthFunc
+
+		app := fxtest.New(t, supplyDiscovery(), Module(Config{}, api), fx.Populate(&fn))
+		defer app.RequireStart().RequireStop()
+
+		assert.NotNil(t, fn)
+	})
+
+	t.Run("not provided without webitelAPI", func(t *testing.T) {
+		err := fx.ValidateApp(supplyDiscovery(), Module(Config{}, nil), fx.Invoke(func(grpcserver.AuthFunc) {}))
+		assert.Error(t, err)
+	})
+}
+
+func TestModule_TransportServer(t *testing.T) {
+	app := fxtest.New(t,
+		fx.NopLogger,
+		supplyDiscovery(),
+		Module(Config{}, api),
+		transportfx.Server(grpcserver.Config{Addr: "127.0.0.1:0"}),
+	)
+	require.NoError(t, app.Err())
+
+	app.RequireStart().RequireStop()
+}
+
+func TestModule_ClosesOnStop(t *testing.T) {
+	var c *auth.Client
+
+	app := fxtest.New(t, supplyDiscovery(), Module(Config{}, nil), fx.Populate(&c))
+	app.RequireStart().RequireStop()
+
+	_, err := c.Authenticate(t.Context())
+	require.Error(t, err)
 }

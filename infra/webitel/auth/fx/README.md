@@ -1,49 +1,59 @@
 # authfx
 
 Authorization of gRPC calls for an fx application. The module opens the
-connection to go.webitel.app with `auth.Dial` (`discovery:///go.webitel.app`,
-round-robin, with the default otelgrpc handler of `auth.Dial`), closes it on stop, and provides `auth.Client` and
-`*auth.Authorizer` from `infra/webitel/auth`; a service without `WebitelAPI` passes `nil`
-and gets only the `auth.Client`, whose `Authenticate` goes to the interceptors.
+connection to go.webitel.app with `auth.Dial` (`discovery:///go.webitel.app`
+through `grpcclient`), closes it on stop, and provides `*auth.Client`. Given a
+`WebitelAPI` it also provides `*auth.Authorizer` and a `grpcserver.AuthFunc`
+(`Authorizer.Authorize`), which `transportfx.Server` picks up. A service without
+`WebitelAPI` passes `nil` and gets only the client; it supplies its own
+`grpcserver.AuthFunc`, for example `Client.Authenticate`.
 
 The graph must contain a `discovery.DiscoveryProvider`, for example from
-`discoveryfx.Module`.
+`discoveryfx.Module`. A `*logging.Logger` in the graph is optional and goes to
+`auth.Dial`.
 
 ## Usage
 
 ```go
 import (
-    authfx "github.com/webitel/webitel-go-kit/infra/webitel/auth/fx"
     discoveryfx "github.com/webitel/webitel-go-kit/infra/discovery/fx"
+    transportfx "github.com/webitel/webitel-go-kit/infra/transport/fx"
+    authfx "github.com/webitel/webitel-go-kit/infra/webitel/auth/fx"
 )
 
 fx.New(
     discoveryfx.Module(discoveryfx.Config{ /* ... */ }),
     authfx.Module(authfx.Config{}, auditpb.WebitelAPI),
-    fx.Provide(newServer),
+    transportfx.Server(grpcserver.Config{ /* ... */ }),
+    fx.Invoke(registerHandlers),
 )
-
-func newServer(a *auth.Authorizer) *grpc.Server {
-    return grpc.NewServer(
-        grpc.ChainUnaryInterceptor(
-            interceptors.UnaryServerErrorInterceptor(),
-            interceptors.AuthUnaryServerInterceptor(a.Authorize),
-        ),
-        grpc.ChainStreamInterceptor(interceptors.AuthStreamServerInterceptor(a.Authorize)),
-    )
-}
 ```
 
 `auditpb.WebitelAPI` is the variable that `protoc-gen-go-webitel` generates in
 the service package. An invalid value makes `fx.New` fail at startup. Public
-methods such as health checks are left out with the `selector` of go-grpc-middleware.
+methods such as health checks are left out with `grpcserver.WithPublicMethods`.
+
+To add a check on top of the authorization, decorate the `AuthFunc`:
+
+```go
+fx.Decorate(func(next grpcserver.AuthFunc) grpcserver.AuthFunc {
+    return func(ctx context.Context) (context.Context, error) {
+        ctx, err := next(ctx)
+        if err != nil {
+            return nil, err
+        }
+
+        return ctx, checkTenant(ctx)
+    }
+})
+```
 
 ## Config
 
 | Field | Default | Meaning |
 |---|---|---|
 | `Service` | `go.webitel.app` | discovery name of the auth service |
-| `TLS` | nil (no TLS) | TLS config of the connection, for example from `ClientTLSConfig(appconfig.GRPCConn)` of `infra/transport/gRPC` |
+| `TLS` | zero (no TLS) | `grpcclient.TLS`: `Enabled`, `CA`, `Cert`, `Key` PEM files, reloaded on change |
 | `CacheTTL` | 10s | session cache TTL |
 | `DisableCache` | false | turns the session cache off |
 | `CacheSize` | 10000 | max cached sessions |
