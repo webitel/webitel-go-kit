@@ -1,8 +1,10 @@
 # Webitel Transport
 
 gRPC transport for Webitel services: a server with the shared defaults
-(`grpcserver`), an in-memory test server (`grpcserver/grpcservertest`) and the
-endpoint helpers used by service discovery (`endpoint`).
+(`grpcserver`), a client with discovery, retries and error conversion
+(`grpcclient`), an in-memory test server (`grpcserver/grpcservertest`), the
+endpoint helpers used by service discovery (`endpoint`) and an egress policy for
+connections to tenant addresses (`egress`).
 
 ```bash
 go get github.com/webitel/webitel-go-kit/infra/transport
@@ -271,6 +273,225 @@ func main() {
 The gRPC OpenTelemetry plugin adds an "Inbound message" or "Outbound message"
 event to the span for every stream message and it cannot be turned off, so a
 long-lived stream makes a very large span. Drop such spans in the sampler by method.
+
+## gRPC client
+
+`grpcclient.Dial` returns a `*grpc.ClientConn` with TLS from PEM files,
+OpenTelemetry, a message size limit, keepalive, retries and instance selection
+through discovery. The connection connects on the first call; the caller closes
+it. Every call goes through one chain, outermost first: error conversion,
+timeout (unary calls only), forwarded headers, static headers, your interceptors.
+
+### Dial a service
+
+```go
+func newStorage(d discovery.Discovery, log *logging.Logger) (storagepb.StorageClient, io.Closer, error) {
+	conn, err := grpcclient.Dial("discovery:///storage",
+		grpcclient.Config{
+			TLS: grpcclient.TLS{Enabled: true, CA: "/certs/ca.pem", Cert: "/certs/tls.crt", Key: "/certs/tls.key"},
+		},
+		grpcclient.WithDiscovery(d),
+		grpcclient.WithLogger(log),
+		grpcclient.WithUserAgent("contacts/26.02.0"),
+		grpcclient.WithForwardedToken(auth.TokenHeader),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	return storagepb.NewStorageClient(conn), conn, nil
+}
+```
+
+A `discovery:///name` target needs `WithDiscovery`; any other target
+(`dns:///host:8080`, `passthrough:///127.0.0.1:8080`) goes to gRPC as is.
+Calls are balanced round-robin over the ready instances. A `discovery:///`
+connection also records, on top of the default gRPC metrics:
+
+- `grpc.subchannel.*`: connection attempts, disconnections and open
+  connections, so failed connects to one instance show up even when calls go
+  to the others;
+- `grpc.lb.selector.failed_picks` (`grpc.target`): calls that failed because no
+  instance matches the selectors;
+- `grpc.lb.selector.endpoints` (`grpc.target`): endpoints of the last resolver
+  update.
+
+The `Attempt.<method>` span of every call carries `server.address` and
+`server.port` of the instance the attempt went to; each retry names its own.
+
+Mapping from `appconfig.GRPCConn`: the client takes `Client.CA`, `Client.Cert`
+and `Client.Key`; the top-level `CA`, `Cert` and `Key` are the server's.
+
+```go
+func clientConfig(c appconfig.GRPCConn) grpcclient.Config {
+	return grpcclient.Config{TLS: grpcclient.TLS{
+		Enabled: c.VerifyCerts,
+		CA:      c.Client.CA,
+		Cert:    c.Client.Cert,
+		Key:     c.Client.Key,
+	}}
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `TLS.Enabled` | `false` | TLS on; `CA` is then required, `Cert` and `Key` (both) turn on mutual TLS |
+| `TLS.ServerName` | host of the target | host name the server certificate is verified for, with `TLS.Enabled` only; the host of `discovery:///storage` is `storage`, of `dns:///host:8080` it is `host` |
+| `Timeout` | 10s | deadline of a unary call that has none; streams get none |
+| `MaxRecvMsgSize` | 4 MiB | bytes |
+
+### Errors
+
+A failed call returns a `pkg/errors` value built from the server status: the
+code, the ID and the detail from the API Gateway body. `status.Code(err)` still
+works, `io.EOF` of a stream is returned as is.
+
+```go
+file, err := client.GetFile(ctx, &storagepb.GetFileRequest{Id: 7})
+switch {
+case errors.Code(err) == codes.NotFound:
+	// errors.ID(err) == "storage.file.not_found", err.Error() == "file 7 not found"
+case err != nil:
+	return err
+}
+```
+
+### Retries
+
+The default policy is 3 attempts, 100ms initial and 1s maximum backoff,
+multiplier 2, on `UNAVAILABLE` only. Replace it with `WithRetry`;
+`MaxAttempts: 1` turns retries off. grpc-go caps attempts at 5. A service config
+from the resolver, such as a DNS TXT record, is ignored.
+
+```go
+grpcclient.WithRetry(grpcclient.RetryPolicy{
+	MaxAttempts: 4,
+	Codes:       []codes.Code{codes.Unavailable, codes.ResourceExhausted},
+})
+```
+
+`RESOURCE_EXHAUSTED` from `infra/ratelimit` carries a pushback when `RetryAfter`
+is at most 1s, and grpc-go waits it before the retry instead of the backoff. A
+longer `RetryAfter` is not sent, so the retries use the backoff above and most
+likely get the same refusal; add the code only for services with short limits.
+
+### Choose an instance
+
+Narrow the instances of a target with `WithSelector`. `Prefer` takes the first
+selector that keeps any instance:
+
+```go
+grpcclient.WithSelector(discovery.All(
+	discovery.MinVersion("26.2.0"),
+	discovery.Prefer(discovery.Metadata("zone", "eu-1")),
+))
+```
+
+- With `Prefer`, calls go to the preferred ready instances, else to any ready one.
+  While the preferred instances fail to connect and the rest are still
+  connecting at start-up, a fail-fast call may get `UNAVAILABLE`; the default
+  retry or wait-for-ready covers it.
+- With no instances at all, fail-fast calls get `UNAVAILABLE` and wait-for-ready
+  calls wait.
+
+Choose an instance per call through the context. `ContextWithInstance` makes the
+call sticky to one instance ID, `ContextWithSelector` adds a selector:
+
+```go
+ctx = discovery.ContextWithInstance(ctx, instanceID)
+ctx = discovery.ContextWithSelector(ctx, discovery.Metadata("shard", "3"))
+```
+
+- `ContextWithSelector` narrows a selector already in the ctx, the one from
+  `WithSelector` included; it does not replace it. A `Prefer` added after
+  `ContextWithInstance` therefore cannot fall back to another instance.
+- A sticky call to an instance that is no longer in discovery fails with
+  `UNAVAILABLE` and is not retried.
+- The ctx selector applies to every call made with that ctx on any
+  `discovery:///` connection, so derive the ctx only for the calls that need it.
+  Connections to other targets ignore it.
+
+### Headers and timeout
+
+- `WithForwardedToken(auth.TokenHeader)` sends the access token of the incoming
+  call (the one the server handler got) with every outgoing call. It is sent as
+  per-RPC credentials that require TLS, so gRPC never sends it over a plaintext
+  connection, and `Dial` fails without `Config.TLS.Enabled`. A token already in
+  the outgoing metadata, such as one taken from a stored session, is kept and
+  not duplicated; a call whose incoming metadata has no token goes without it.
+  `Dial` also rejects the option together with `WithEgressPolicy` and when the
+  same key is in `WithForwardedHeaders`.
+- `WithForwardedHeaders(keys...)` copies other keys from the incoming
+  metadata to the outgoing call, over any connection. Names are
+  case-insensitive; a key already in the outgoing metadata is not overwritten.
+- `WithHeaders("from-service", "flow_manager")` adds the pairs to every call.
+- A unary call without a deadline gets `Config.Timeout`; a deadline already in
+  the ctx is kept. Streams get no deadline.
+
+### Targets from tenant data
+
+A target that a tenant can influence, such as a webhook or an integration URL,
+must not reach the internal network. `WithEgressPolicy` checks every dialed
+address after name resolution: loopback, link-local and reserved ranges are
+refused, private ranges too unless allowed.
+
+```go
+conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
+	grpcclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+)
+```
+
+With the policy `Dial` accepts only `dns:///host:port`, `passthrough:///host:port`
+and a bare `host:port` (resolved through DNS). A target with an authority, such as
+`dns://10.0.0.5:53/host:443`, or with another scheme (`unix:`, `xds:`,
+`discovery:`) fails with an error that wraps `egress.ErrDenied`.
+
+The connection above is plaintext. Headers from `WithForwardedHeaders` and
+`WithHeaders` are sent to that target too, so configure on such a connection
+only the headers the target may receive. `WithForwardedToken` is refused with
+the policy, so the access token does not reach the target. Trace context and
+baggage are not sent, and the connection records traces but no metrics: their
+`grpc.target` label would be the tenant host. Count tenant calls in your own interceptor with a
+bounded label, such as the integration type.
+
+A refused address fails the call at once with `UNAVAILABLE`: it is not retried,
+and a wait-for-ready call does not wait. Detect it with
+`errors.Is(err, egress.ErrDenied)` and map it to your own error, such as
+`InvalidArgument` for an address from settings:
+
+```go
+_, err := client.Notify(ctx, req)
+if errors.Is(err, egress.ErrDenied) {
+	return errors.InvalidArgument("integration address is not allowed", errors.WithCause(err))
+}
+```
+
+The policy applies to every dial, also after `WithDialOptions`, and turns the
+proxy environment off.
+
+### Other options
+
+- `WithUnaryInterceptors` and `WithStreamInterceptors` run after the built-in
+  ones, in the order passed.
+- `WithKeepalive` replaces the default (ping after 1 minute idle, 20s timeout).
+- `WithDialOptions` adds `grpc.DialOption` values after the ones of the package.
+
+## Egress policy in an HTTP client
+
+Until there is an HTTP client in the kit, put `Policy.Control` into the dialer of
+your `http.Transport` and turn the proxy off: through a proxy the dialer connects
+to the proxy, so the policy checks the proxy address instead of the target.
+
+```go
+d := &net.Dialer{Timeout: 10 * time.Second, ControlContext: policy.Control}
+client := &http.Client{Transport: &http.Transport{
+	DialContext: d.DialContext,
+	Proxy:       nil,
+}}
+```
+
+Don't start from `http.DefaultTransport.(*http.Transport).Clone()` without
+setting `Proxy: nil`: it keeps `http.ProxyFromEnvironment`. Redirects need no
+extra handling: each one is a new connection and the policy checks it.
 
 ## Testing services
 
