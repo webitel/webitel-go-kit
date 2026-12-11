@@ -54,6 +54,7 @@ on:
           - infra/ratelimit/mux
           - infra/sqldb
           - infra/transport
+          - infra/transport/fx
           - infra/webitel/auth
           - infra/webitel/auth/fx
           - pkg/cache
@@ -61,7 +62,6 @@ on:
           - pkg/etag
           - pkg/filters
           - pkg/hostaddr
-          - pkg/interceptors
           - pkg/logging
           - pkg/presign
           - pkg/safemap
