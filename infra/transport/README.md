@@ -13,6 +13,9 @@ go get github.com/webitel/webitel-go-kit/infra/transport
 Requires Go 1.26. Importing `grpcserver` pulls in protovalidate (cel-go) and gRPC
 authorization (envoy/xds protos) as dependencies.
 
+To start and stop the server and the client connections with fx, see
+[`infra/transport/fx`](fx/README.md).
+
 ## gRPC server
 
 `grpcserver.Server` serves with TLS from reloaded PEM files, OpenTelemetry,
