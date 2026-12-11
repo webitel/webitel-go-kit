@@ -31,6 +31,7 @@ func (p *recordingPublisher) Publish(_ context.Context, exchange, routingKey str
 
 func TestModule_ProvidesClient(t *testing.T) {
 	pub := &recordingPublisher{}
+
 	var c *fts.Client
 
 	app := fx.New(

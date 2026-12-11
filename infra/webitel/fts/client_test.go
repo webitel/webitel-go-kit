@@ -13,7 +13,7 @@ type ctxKey struct{}
 
 type recordingPublisher struct {
 	calls      int
-	ctx        context.Context
+	ctxValue   any
 	exchange   string
 	routingKey string
 	body       []byte
@@ -23,14 +23,16 @@ type recordingPublisher struct {
 
 func (p *recordingPublisher) Publish(ctx context.Context, exchange, routingKey string, body []byte, headers amqp.Table) error {
 	p.calls++
-	p.ctx = ctx
+	p.ctxValue = ctx.Value(ctxKey{})
 	p.exchange = exchange
 	p.routingKey = routingKey
 	p.body = body
 	p.headers = headers
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+
 	return p.err
 }
 
@@ -102,7 +104,7 @@ func TestClient(t *testing.T) {
 			assert.Equal(t, tt.routingKey, pub.routingKey)
 			assert.JSONEq(t, tt.body, string(pub.body))
 			assert.Nil(t, pub.headers)
-			assert.Equal(t, "req-1", pub.ctx.Value(ctxKey{}))
+			assert.Equal(t, "req-1", pub.ctxValue)
 		})
 	}
 }

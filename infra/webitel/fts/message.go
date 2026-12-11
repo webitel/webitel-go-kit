@@ -37,6 +37,7 @@ func (id *MessageID) UnmarshalJSON(data []byte) error {
 	}
 
 	*id = MessageID(fmt.Sprintf("%v", raw))
+
 	return nil
 }
 
@@ -53,11 +54,13 @@ func NewMessageJSON(domainID int64, objectName string, id, row any) ([]byte, err
 		DomainID:   domainID,
 		ObjectName: objectName,
 	}
+
 	if row != nil {
 		body, err := json.Marshal(row)
 		if err != nil {
 			return nil, err
 		}
+
 		m.Body = body
 	}
 
