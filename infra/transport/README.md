@@ -315,7 +315,7 @@ connection also records, on top of the default gRPC metrics:
 - `grpc.lb.selector.endpoints` (`grpc.target`): endpoints of the last resolver
   update.
 
-The `Attempt.<method>` span of a discovery call carries `server.address` and
+The `Attempt.<method>` span of every call carries `server.address` and
 `server.port` of the instance the attempt went to; each retry names its own.
 
 Mapping from `appconfig.GRPCConn`: the client takes `Client.CA`, `Client.Cert`
