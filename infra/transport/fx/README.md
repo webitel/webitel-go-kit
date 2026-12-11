@@ -90,9 +90,13 @@ health registry (`Registry.Shutdown`, holds the node not-ready for
 `DrainHold`), `grpcserver.Stop` (`GracefulStop`, forced after
 `ShutdownTimeout`), then close the connections of `transportfx.Conn`. Handlers
 can call downstream services until the server has stopped, whatever order the
-options are listed in. With `transportfx.Server` do not add `healthfx.Shutdown()`:
-the server drains the registry itself. Keep `healthfx.Shutdown()` for
-applications without a server.
+options are listed in. With `transportfx.Server` do not add
+`healthfx.Shutdown()`: the server drains the registry itself. Keep
+`healthfx.Shutdown()` for applications without a server.
+
+When a start hook after the server fails, fx rolls the start back and the
+server stops without the drain, so `app.Start` returns the hook's error at
+once.
 
 All of it must fit into `fx.StopTimeout`:
 

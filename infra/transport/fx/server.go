@@ -86,8 +86,12 @@ func newServer(cfg grpcserver.Config, opts []grpcserver.Option, p serverParams) 
 
 	stopping := make(chan struct{})
 
+	var startDone <-chan struct{}
+
 	p.Lifecycle.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
+			startDone = ctx.Done()
+
 			if err := s.Start(ctx); err != nil {
 				return err
 			}
@@ -99,7 +103,11 @@ func newServer(cfg grpcserver.Config, opts []grpcserver.Option, p serverParams) 
 		OnStop: func(ctx context.Context) error {
 			close(stopping)
 
-			if p.Health != nil {
+			// fx rolls a failed start back with the start ctx. The instance
+			// is not registered yet, so there is nothing to drain.
+			rollback := startDone != nil && ctx.Done() == startDone
+
+			if p.Health != nil && !rollback {
 				if err := p.Health.Shutdown(ctx); err != nil {
 					log.ErrorCtx(ctx, "drain health registry", logging.Err(err))
 				}

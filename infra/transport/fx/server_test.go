@@ -3,6 +3,7 @@ package transportfx
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -197,6 +198,55 @@ func TestServer_ShutsDownOnServeError(t *testing.T) {
 	}
 
 	app.RequireStop()
+}
+
+func TestServer_StartRollbackSkipsDrain(t *testing.T) {
+	const drainHold = 2 * time.Second
+
+	errStart := errors.New("start failed")
+
+	app := fx.New(
+		fx.NopLogger,
+		fx.Supply(discardLogger()),
+		healthfx.Module(healthfx.Config{DrainHold: drainHold}),
+		Server(grpcserver.Config{Addr: "127.0.0.1:0"}, grpcserver.WithoutAuth()),
+		fx.Invoke(func(lc fx.Lifecycle, _ *grpcserver.Server) {
+			lc.Append(fx.Hook{OnStart: func(context.Context) error { return errStart }})
+		}),
+	)
+	require.NoError(t, app.Err())
+
+	// fx rolls back with the start ctx; its deadline is past the drain hold
+	// so that a drain shows as time, not as a deadline error.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*drainHold)
+	defer cancel()
+
+	begin := time.Now()
+	err := app.Start(ctx)
+
+	require.ErrorIs(t, err, errStart)
+	assert.Less(t, time.Since(begin), drainHold/2, "rollback must not wait for the drain")
+}
+
+func TestServer_StopDrainsWithStartContext(t *testing.T) {
+	const drainHold = 200 * time.Millisecond
+
+	app := fx.New(
+		fx.NopLogger,
+		fx.Supply(discardLogger()),
+		healthfx.Module(healthfx.Config{DrainHold: drainHold}),
+		Server(grpcserver.Config{Addr: "127.0.0.1:0"}, grpcserver.WithoutAuth()),
+	)
+
+	// context.Background values compare equal, so a stop with the same ctx
+	// as the start is not a rollback.
+	ctx := context.Background()
+	require.NoError(t, app.Start(ctx))
+
+	begin := time.Now()
+
+	require.NoError(t, app.Stop(ctx))
+	assert.GreaterOrEqual(t, time.Since(begin), drainHold)
 }
 
 func TestServer_StartStopOrder(t *testing.T) {
