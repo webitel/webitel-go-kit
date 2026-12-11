@@ -30,8 +30,21 @@ fx.New(
 ```
 
 `auditpb.WebitelAPI` is the variable that `protoc-gen-go-webitel` generates in
-the service package. An invalid value makes `fx.New` fail at startup. Public
-methods such as health checks are left out with `grpcserver.WithPublicMethods`.
+the service package. An invalid value makes `fx.New` fail at startup. Health and
+reflection already skip auth. Other public methods are passed to the server:
+
+```go
+transportfx.Server(cfg, grpcserver.WithPublicMethods("/pkg.Svc/Method"))
+```
+
+A service without a `WebitelAPI` passes `nil` and provides the `AuthFunc` itself:
+
+```go
+fx.Provide(func(c *auth.Client) grpcserver.AuthFunc { return c.Authenticate })
+```
+
+With a `WebitelAPI` the module already provides one, and a second `AuthFunc` makes
+`fx.New` fail. `fx.Decorate` wraps the provided one.
 
 To add a check on top of the authorization, decorate the `AuthFunc`:
 

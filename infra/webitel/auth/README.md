@@ -60,8 +60,10 @@ Exported `Err*` variables (see `errors.go`) with a gRPC code and an ID each. Che
 
 ## Connection
 
-`Dial` uses `grpcclient.Dial`: TLS (reloaded PEM files), retries, timeouts, client spans and metrics
-come from `grpcclient.Config`. The endpoint with the `grpcs` scheme is used with TLS, `grpc` otherwise.
+`Dial` uses `grpcclient.Dial`. TLS comes from `cfg.TLS`; retries, client spans and metrics are
+grpcclient defaults that `Dial` does not change. `WithCallTimeout` sets the deadline of each
+`UserInfo` call. With TLS the resolver takes the `grpcs` endpoint and falls back to `grpc`, which
+is what go.webitel.app registers today; without TLS it takes `grpc` only.
 `WithService` changes the discovery name (default `go.webitel.app`), `WithLogger` sets the logger
 of the connection, `WithDialOptions` adds gRPC dial options.
 
