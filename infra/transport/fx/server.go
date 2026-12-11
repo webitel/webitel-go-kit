@@ -13,7 +13,7 @@ import (
 )
 
 // Component is the instrumentation scope of the module's own log records.
-const Component logging.Component = "transportfx"
+const Component logging.Component = "github.com/webitel/webitel-go-kit/infra/transport/fx"
 
 type serverParams struct {
 	fx.In
