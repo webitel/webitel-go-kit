@@ -108,7 +108,16 @@ func newServer(cfg grpcserver.Config, opts []grpcserver.Option, p serverParams) 
 			// instance got registered.
 			rollback := startDone != nil && ctx.Done() == startDone
 
-			if p.Health != nil && !rollback {
+			// With Serve already gone nothing answers during a drain.
+			serving := true
+
+			select {
+			case <-s.Done():
+				serving = false
+			default:
+			}
+
+			if p.Health != nil && !rollback && serving {
 				if err := p.Health.Shutdown(ctx); err != nil {
 					log.ErrorCtx(ctx, "drain health registry", logging.Err(err))
 				}

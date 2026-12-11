@@ -227,6 +227,40 @@ func TestServer_StartRollbackSkipsDrain(t *testing.T) {
 	assert.Less(t, time.Since(begin), drainHold/2, "rollback must not wait for the drain")
 }
 
+func TestServer_ServeFailureSkipsDrain(t *testing.T) {
+	const drainHold = 2 * time.Second
+
+	var s *grpcserver.Server
+
+	app := fx.New(
+		fx.NopLogger,
+		fx.Supply(discardLogger()),
+		healthfx.Module(healthfx.Config{DrainHold: drainHold}),
+		Server(grpcserver.Config{Addr: "127.0.0.1:0"}, grpcserver.WithoutAuth()),
+		fx.Populate(&s),
+	)
+	require.NoError(t, app.Err())
+	require.NoError(t, app.Start(t.Context()))
+
+	// Stopping the server behind the module's back closes Done, as an
+	// unexpected Serve error does.
+	require.NoError(t, s.Stop(t.Context()))
+
+	select {
+	case <-app.Wait():
+	case <-time.After(5 * time.Second):
+		t.Fatal("application did not request shutdown")
+	}
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 5*drainHold)
+	defer cancel()
+
+	begin := time.Now()
+
+	require.NoError(t, app.Stop(stopCtx))
+	assert.Less(t, time.Since(begin), drainHold/2, "exit after a serve failure must not wait for the drain")
+}
+
 func TestServer_StopDrainsWithStartContext(t *testing.T) {
 	const drainHold = 200 * time.Millisecond
 
