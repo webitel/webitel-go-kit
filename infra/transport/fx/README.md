@@ -18,7 +18,7 @@ fx.New(
 	healthfx.Module(healthfx.Config{HTTPAddr: cfg.Health.Addr}),
 	discoveryfx.Module(discoveryfx.Config{Addr: cfg.Consul.Addr, Name: "cases"}),
 	authfx.Module(authfx.Config{}, casespb.WebitelAPI),
-	fx.Provide(func(c *auth.Client) grpcserver.AuthFunc { return c.Authenticate }),
+	fx.Provide(func(a *auth.Authorizer) grpcserver.AuthFunc { return a.Authorize }),
 	transportfx.Server(grpcserver.Config{
 		Addr: cfg.GRPC.Addr,
 		TLS: grpcserver.TLS{
