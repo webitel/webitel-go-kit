@@ -4,7 +4,7 @@ Authentication and authorization of gRPC calls for Webitel services.
 
 The access token (`x-webitel-access`) is exchanged for a `Session` through
 `Auth.UserInfo` of go.webitel.app. Both entry points have the shape of
-go-grpc-middleware's `AuthFunc` and plug into `pkg/interceptors`:
+go-grpc-middleware's `AuthFunc` and plug into `grpcserver.WithAuth` of `infra/transport`:
 
 - `Client.Authenticate`: puts the session into the context. For services without `WebitelAPI`.
 - `Authorizer.Authorize`: also checks licenses and obac against the generated `WebitelAPI`.
@@ -12,31 +12,33 @@ go-grpc-middleware's `AuthFunc` and plug into `pkg/interceptors`:
 ## Usage
 
 ```go
-import authgrpc "buf.build/gen/go/webitel/webitel-go/grpc/go/_gogrpc"
+import (
+    authgrpc "buf.build/gen/go/webitel/webitel-go/grpc/go/_gogrpc"
+    "github.com/webitel/webitel-go-kit/infra/transport/grpcclient"
+    "github.com/webitel/webitel-go-kit/infra/transport/grpcserver"
+)
 
-client := auth.New(authgrpc.NewAuthClient(conn)) // conn: gRPC connection to go.webitel.app
+// Dial connects to go.webitel.app through service discovery.
+client, err := auth.Dial(discovery, grpcclient.Config{
+    TLS: grpcclient.TLS{Enabled: true, CA: "/etc/webitel/ca.pem"},
+})
+if err != nil {
+    return err
+}
 defer client.Close()
-
-client, err := auth.Dial(ctx, discovery)
 
 authorizer, err := auth.NewAuthorizer(client, auditpb.WebitelAPI)
 if err != nil {
     return err
 }
 
-srv := grpc.NewServer(
-    grpc.ChainUnaryInterceptor(
-        interceptors.UnaryServerErrorInterceptor(),
-        interceptors.AuthUnaryServerInterceptor(authorizer.Authorize),
-    ),
-    grpc.ChainStreamInterceptor(interceptors.AuthStreamServerInterceptor(authorizer.Authorize)),
-)
+srv, err := grpcserver.New(grpcserver.Config{Addr: ":8080"}, grpcserver.WithAuth(authorizer.Authorize))
 ```
 
-Public methods (health checks) and reflection are the service's choice: leave them out
-with the `selector` of go-grpc-middleware. A method without an `access` option
-in the proto needs the create permission. Health is closed by default: leave `Health/Check`
-out of the unary interceptor and `Health/Watch` out of the stream one.
+With an own connection, `auth.New(authgrpc.NewAuthClient(conn))` builds the client; `Close` then leaves the connection to the caller.
+
+Public methods are passed to `grpcserver.WithPublicMethods`; health and reflection skip auth by default.
+A method without an `access` option in the proto needs the create permission.
 
 In a handler:
 
@@ -56,11 +58,14 @@ is no rule in the context. For a parent object use `s.RequiresRBAC(class, action
 Exported `Err*` variables (see `errors.go`) with a gRPC code and an ID each. Check with
 `errors.Is`; `ErrLicense` and `ErrPermission` carry `ValueLicenses` and `ValueClass`.
 
-## Telemetry
+## Connection
 
-`Dial` adds `otelgrpc.NewClientHandler()` to the connection, so calls to go.webitel.app
-get client spans and metrics from the global OTel providers. `WithTelemetry(false)` drops it.
-Do not pass another otelgrpc handler through `WithDialOptions`: each call would be recorded twice.
+`Dial` uses `grpcclient.Dial`. TLS comes from `cfg.TLS`; retries, client spans and metrics are
+grpcclient defaults that `Dial` does not change. `WithCallTimeout` sets the deadline of each
+`UserInfo` call. With TLS the resolver takes the `grpcs` endpoint and falls back to `grpc`, which
+is what go.webitel.app registers today; without TLS it takes `grpc` only.
+`WithService` changes the discovery name (default `go.webitel.app`), `WithLogger` sets the logger
+of the connection, `WithDialOptions` adds gRPC dial options.
 
 ## Caching
 

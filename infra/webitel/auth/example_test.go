@@ -8,9 +8,13 @@ import (
 	"google.golang.org/grpc"
 )
 
-// Full service wiring; the interceptors come from pkg/interceptors, which this package does not import:
+// Full service wiring; grpcserver of infra/transport runs the AuthFunc as an interceptor
+// (infra/webitel/auth/fx provides it in an fx application):
 //
-//	client := auth.New(authgrpc.NewAuthClient(conn))
+//	client, err := auth.Dial(discovery, grpcclient.Config{TLS: tlsCfg})
+//	if err != nil {
+//		return err
+//	}
 //	defer client.Close()
 //
 //	authorizer, err := auth.NewAuthorizer(client, webitelAPI)
@@ -18,15 +22,9 @@ import (
 //		return err
 //	}
 //
-//	srv := grpc.NewServer(
-//		grpc.ChainUnaryInterceptor(
-//			interceptors.UnaryServerErrorInterceptor(),
-//			interceptors.AuthUnaryServerInterceptor(authorizer.Authorize),
-//		),
-//		grpc.ChainStreamInterceptor(interceptors.AuthStreamServerInterceptor(authorizer.Authorize)),
-//	)
+//	srv, err := grpcserver.New(cfg, grpcserver.WithAuth(authorizer.Authorize))
 //
-// Public methods such as health checks are left out with go-grpc-middleware's selector.
+// Public methods are left out with grpcserver.WithPublicMethods; health and reflection skip auth by default.
 func ExampleNewAuthorizer() {
 	var conn grpc.ClientConnInterface // connection to go.webitel.app
 	var webitelAPI any                // the generated pb.WebitelAPI
@@ -40,7 +38,7 @@ func ExampleNewAuthorizer() {
 	_ = authorizer.Authorize
 }
 
-// A service without WebitelAPI passes client.Authenticate to the interceptors instead.
+// A service without WebitelAPI passes client.Authenticate as the AuthFunc instead.
 func ExampleClient_Authenticate() {
 	var conn grpc.ClientConnInterface // connection to go.webitel.app
 

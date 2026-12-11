@@ -12,7 +12,6 @@ package auth
 
 import (
 	"context"
-	"crypto/tls"
 	stderrors "errors"
 	"fmt"
 	"sync"
@@ -20,17 +19,15 @@ import (
 
 	authgrpc "buf.build/gen/go/webitel/webitel-go/grpc/go/_gogrpc"
 	authpb "buf.build/gen/go/webitel/webitel-go/protocolbuffers/go"
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
-	resolver "github.com/webitel/webitel-go-kit/infra/transport/gRPC/resolver/discovery"
+	"github.com/webitel/webitel-go-kit/infra/transport/grpcclient"
 	"github.com/webitel/webitel-go-kit/pkg/cache"
 	"github.com/webitel/webitel-go-kit/pkg/errors"
+	"github.com/webitel/webitel-go-kit/pkg/logging"
 )
 
 // TokenHeader carries the access token.
@@ -74,7 +71,10 @@ func New(c UserInfoClient, opts ...Option) *Client {
 	return build(c, o)
 }
 
-func Dial(_ context.Context, d discovery.Discovery, opts ...DialOption) (*Client, error) {
+// Dial connects to go.webitel.app through grpcclient.Dial: TLS from cfg, the
+// instances from d, telemetry and retries as grpcclient sets them up. The
+// connection is lazy; the Client owns it and closes it in Close.
+func Dial(d discovery.Discovery, cfg grpcclient.Config, opts ...DialOption) (*Client, error) {
 	o := defaultOptions()
 	for _, f := range opts {
 		f.apply(&o)
@@ -83,22 +83,11 @@ func Dial(_ context.Context, d discovery.Discovery, opts ...DialOption) (*Client
 		return nil, fmt.Errorf("auth: dial %s: nil discovery", o.service)
 	}
 
-	creds := insecure.NewCredentials()
-	if o.tls != nil {
-		creds = credentials.NewTLS(o.tls)
-	}
-
-	// WithInsecure only picks the plain "grpc" endpoint scheme, the only one go.webitel.app registers; TLS comes from creds.
-	dialOpts := []grpc.DialOption{
-		grpc.WithDefaultServiceConfig(`{"loadBalancingPolicy":"round_robin"}`),
-		grpc.WithTransportCredentials(creds),
-		grpc.WithResolvers(resolver.NewBuilder(d, resolver.WithInsecure(true), resolver.PrintDebugLog(false))),
-	}
-	if o.telemetry {
-		dialOpts = append(dialOpts, grpc.WithStatsHandler(otelgrpc.NewClientHandler()))
-	}
-
-	conn, err := grpc.NewClient("discovery:///"+o.service, append(dialOpts, o.dialOpts...)...)
+	conn, err := grpcclient.Dial("discovery:///"+o.service, cfg,
+		grpcclient.WithDiscovery(d),
+		grpcclient.WithLogger(o.logger),
+		grpcclient.WithDialOptions(o.dialOpts...),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("auth: dial %s: %w", o.service, err)
 	}
@@ -185,10 +174,9 @@ type options struct {
 	callTimeout time.Duration
 
 	// Used by Dial only.
-	service   string
-	tls       *tls.Config
-	dialOpts  []grpc.DialOption
-	telemetry bool
+	service  string
+	dialOpts []grpc.DialOption
+	logger   *logging.Logger
 }
 
 // Option configures New and Dial.
@@ -196,7 +184,7 @@ type Option func(*options)
 
 func (f Option) apply(o *options) { f(o) }
 
-// DialOption configures Dial: any Option, WithService, WithTLS, WithDialOptions or WithTelemetry.
+// DialOption configures Dial: any Option, WithService, WithDialOptions or WithLogger.
 type DialOption interface{ apply(*options) }
 
 type dialOnly func(*options)
@@ -234,16 +222,14 @@ func WithService(name string) DialOption {
 	})
 }
 
-// WithTLS secures the connection of Dial; nil connects without TLS.
-func WithTLS(cfg *tls.Config) DialOption { return dialOnly(func(o *options) { o.tls = cfg }) }
-
+// WithDialOptions adds gRPC dial options after those of grpcclient; Dial only.
 func WithDialOptions(opts ...grpc.DialOption) DialOption {
 	return dialOnly(func(o *options) { o.dialOpts = append(o.dialOpts, opts...) })
 }
 
-// WithTelemetry turns the otelgrpc client handler of Dial on or off; it is on by default.
-func WithTelemetry(enabled bool) DialOption {
-	return dialOnly(func(o *options) { o.telemetry = enabled })
+// WithLogger sets the logger of the connection; nil keeps the default of grpcclient. Dial only.
+func WithLogger(l *logging.Logger) DialOption {
+	return dialOnly(func(o *options) { o.logger = l })
 }
 
 func defaultOptions() options {
@@ -252,7 +238,6 @@ func defaultOptions() options {
 		cacheSize:   DefaultCacheSize,
 		callTimeout: DefaultCallTimeout,
 		service:     DefaultService,
-		telemetry:   true,
 	}
 }
 
