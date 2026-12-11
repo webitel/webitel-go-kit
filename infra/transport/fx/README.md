@@ -95,8 +95,13 @@ options are listed in. With `transportfx.Server` do not add
 `healthfx.Shutdown()` for applications without a server.
 
 When a start hook after the server fails, fx rolls the start back and the
-server stops without the drain, so `app.Start` returns the hook's error at
-once.
+server stops without the drain. `app.Start` then returns the hook's error at
+once if its ctx has a deadline or can be cancelled, as with `app.Run()`; with
+`context.Background()` the drain still runs before the error comes back.
+
+The server tells the rollback from a normal stop by the ctx: passing the same
+cancellable ctx to `app.Start` and `app.Stop` skips the drain on a normal stop.
+Use `app.Run()`, or separate contexts for start and stop.
 
 All of it must fit into `fx.StopTimeout`:
 
@@ -111,8 +116,8 @@ and cuts the stop short.
 ## Exit on a failed server
 
 When `Serve` fails before the application stops, `grpcserver` logs the error
-and the module calls `fx.Shutdowner` with exit code 1. That works only if `main` waits for the
-application with `app.Run()`:
+and the module calls `fx.Shutdowner` with exit code 1. That works only if
+`main` waits for the application with `app.Run()`:
 
 ```go
 func main() {
@@ -126,9 +131,9 @@ read, and the process keeps running without a server.
 ## Connections and clients
 
 `transportfx.Conn(target, cfg, opts...)` provides a `*grpc.ClientConn` to
-`target` and closes it on stop, after the server has stopped. It reads an optional `discovery.DiscoveryProvider`
-and an optional `*logging.Logger` from the graph and passes them to
-`grpcclient.Dial` before `opts`. `cfg` is passed explicitly because one service
+`target` and closes it on stop, after the server has stopped. It reads an
+optional `discovery.DiscoveryProvider` and an optional `*logging.Logger` from
+the graph and passes them to `grpcclient.Dial` before `opts`. `cfg` is passed explicitly because one service
 can call targets with mTLS and without TLS.
 
 The connection is named `grpcclient:<target>` in the graph. A second `Conn` with

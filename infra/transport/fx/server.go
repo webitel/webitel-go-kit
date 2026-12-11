@@ -103,8 +103,9 @@ func newServer(cfg grpcserver.Config, opts []grpcserver.Option, p serverParams) 
 		OnStop: func(ctx context.Context) error {
 			close(stopping)
 
-			// fx rolls a failed start back with the start ctx. The instance
-			// is not registered yet, so there is nothing to drain.
+			// fx rolls a failed start back with the start ctx. The start
+			// has failed, so the drain is skipped whether or not the
+			// instance got registered.
 			rollback := startDone != nil && ctx.Done() == startDone
 
 			if p.Health != nil && !rollback {

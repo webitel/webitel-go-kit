@@ -15,10 +15,9 @@ import (
 
 // Conn provides the *grpc.ClientConn to target, named "grpcclient:<target>",
 // and closes it when the application stops, after [Server] has stopped. It
-// reads an optional
-// discovery.DiscoveryProvider and an optional *logging.Logger from the graph
-// and passes them to grpcclient.Dial before opts. A second Conn with the same
-// target fails the application build.
+// reads an optional discovery.DiscoveryProvider and an optional
+// *logging.Logger from the graph and passes them to grpcclient.Dial before
+// opts. A second Conn with the same target fails the application build.
 //
 // Take the connection through [Client], or with the tag
 // `name:"grpcclient:<target>"` (quote the whole name).
