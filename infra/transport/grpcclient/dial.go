@@ -277,9 +277,12 @@ func closeProviderOnShutdown(conn *grpc.ClientConn, p certprovider.Provider) {
 	p.Close()
 }
 
-// subchannelMetrics are the per-instance connection metrics of grpc-go, off
-// by default.
-var subchannelMetrics = []string{
+// discoveryMetrics are the metrics a discovery connection records on top of
+// the default ones, off by default: the per-instance connection metrics of
+// grpc-go and the selector metrics of the balancer.
+var discoveryMetrics = []string{
+	balancer.FailedPicksMetric,
+	balancer.EndpointsMetric,
 	"grpc.subchannel.connection_attempts_succeeded",
 	"grpc.subchannel.connection_attempts_failed",
 	"grpc.subchannel.disconnections",
@@ -287,7 +290,7 @@ var subchannelMetrics = []string{
 }
 
 // telemetry returns the OpenTelemetry options of a connection. A discovery
-// connection also records the subchannel metrics. A connection with an
+// connection also records the discovery metrics. A connection with an
 // egress policy records traces only: it sends no trace context or baggage,
 // and records no metrics, whose grpc.target would be a tenant host.
 func telemetry(isDiscovery, egress bool) grpcotel.Options {
@@ -306,7 +309,7 @@ func telemetry(isDiscovery, egress bool) grpcotel.Options {
 		},
 	}
 	if isDiscovery {
-		o.MetricsOptions.Metrics = grpcotel.DefaultMetrics().Add(subchannelMetrics...)
+		o.MetricsOptions.Metrics = grpcotel.DefaultMetrics().Add(discoveryMetrics...)
 	}
 
 	return o

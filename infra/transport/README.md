@@ -305,9 +305,15 @@ func newStorage(d discovery.Discovery, log *logging.Logger) (storagepb.StorageCl
 A `discovery:///name` target needs `WithDiscovery`; any other target
 (`dns:///host:8080`, `passthrough:///127.0.0.1:8080`) goes to gRPC as is.
 Calls are balanced round-robin over the ready instances. A `discovery:///`
-connection also records the `grpc.subchannel.*` metrics (connection attempts,
-disconnections, open connections), so failed connects to one instance show up
-even when calls go to the others.
+connection also records, on top of the default gRPC metrics:
+
+- `grpc.subchannel.*`: connection attempts, disconnections and open
+  connections, so failed connects to one instance show up even when calls go
+  to the others;
+- `grpc.lb.selector.failed_picks` (`grpc.target`): calls that failed because no
+  instance matches the selectors;
+- `grpc.lb.selector.endpoints` (`grpc.target`): endpoints of the last resolver
+  update.
 
 Mapping from `appconfig.GRPCConn`: the client takes `Client.CA`, `Client.Cert`
 and `Client.Key`; the top-level `CA`, `Cert` and `Key` are the server's.

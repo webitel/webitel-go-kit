@@ -18,6 +18,8 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -790,7 +792,7 @@ func TestTelemetry(t *testing.T) {
 			isDiscovery: true,
 			wantMeter:   true,
 			wantFields:  true,
-			wantMetrics: append([]string{"grpc.client.call.duration"}, subchannelMetrics...),
+			wantMetrics: append([]string{"grpc.client.call.duration"}, discoveryMetrics...),
 		},
 		{name: "egress", egress: true},
 	}
@@ -806,9 +808,102 @@ func TestTelemetry(t *testing.T) {
 			assert.Equal(t, tt.wantFields, len(o.TraceOptions.TextMapPropagator.Fields()) > 0)
 			assert.NotNil(t, o.TraceOptions.TracerProvider)
 			assert.Equal(t, tt.wantMetrics, enabled(o.MetricsOptions.Metrics,
-				append([]string{"grpc.client.call.duration"}, subchannelMetrics...)))
+				append([]string{"grpc.client.call.duration"}, discoveryMetrics...)))
 		})
 	}
+}
+
+// recordMetrics sets a global meter provider with a manual reader for the
+// test.
+func recordMetrics(t *testing.T) *sdkmetric.ManualReader {
+	t.Helper()
+
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	orig := otel.GetMeterProvider()
+
+	otel.SetMeterProvider(mp)
+	t.Cleanup(func() {
+		otel.SetMeterProvider(orig)
+
+		_ = mp.Shutdown(context.Background())
+	})
+
+	return reader
+}
+
+// selectorMetric returns the data points of the metric, nil if it is not
+// recorded.
+func selectorMetric[N int64 | float64](t *testing.T, reader *sdkmetric.ManualReader, name string) []metricdata.DataPoint[N] {
+	t.Helper()
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != name {
+				continue
+			}
+
+			switch d := m.Data.(type) {
+			case metricdata.Sum[N]:
+				return d.DataPoints
+			case metricdata.Gauge[N]:
+				return d.DataPoints
+			}
+		}
+	}
+
+	return nil
+}
+
+func TestDial_SelectorMetrics(t *testing.T) {
+	reader := recordMetrics(t)
+
+	d := newFakeDiscovery()
+	d.updates <- []*discovery.ServiceInstance{
+		instance("a", startServer(t, &testService{})),
+		instance("b", startServer(t, &testService{})),
+	}
+
+	c := dial(t, "discovery:///svc", Config{}, WithDiscovery(d))
+
+	require.NoError(t, call(t.Context(), c))
+
+	err := call(discovery.ContextWithInstance(t.Context(), "gone"), c)
+	require.Equal(t, codes.Unavailable, status.Code(err))
+
+	failed := selectorMetric[int64](t, reader, "grpc.lb.selector.failed_picks")
+	require.Len(t, failed, 1)
+	assert.EqualValues(t, 1, failed[0].Value)
+
+	target, ok := failed[0].Attributes.Value("grpc.target")
+	require.True(t, ok)
+	assert.Equal(t, "discovery:///svc", target.AsString())
+
+	endpoints := selectorMetric[int64](t, reader, "grpc.lb.selector.endpoints")
+	require.Len(t, endpoints, 1)
+	assert.EqualValues(t, 2, endpoints[0].Value)
+
+	d.updates <- nil
+
+	require.Eventually(t, func() bool {
+		dp := selectorMetric[int64](t, reader, "grpc.lb.selector.endpoints")
+
+		return len(dp) == 1 && dp[0].Value == 0
+	}, 5*time.Second, 10*time.Millisecond, "an empty update is recorded")
+}
+
+func TestDial_SelectorMetricsEgress(t *testing.T) {
+	reader := recordMetrics(t)
+
+	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+	c := dial(t, "passthrough:///"+startServer(t, &testService{}), Config{}, WithEgressPolicy(allow))
+
+	require.NoError(t, call(t.Context(), c))
+	assert.Empty(t, selectorMetric[int64](t, reader, "grpc.lb.selector.failed_picks"))
+	assert.Empty(t, selectorMetric[int64](t, reader, "grpc.lb.selector.endpoints"))
 }
 
 func TestEgressTarget(t *testing.T) {
