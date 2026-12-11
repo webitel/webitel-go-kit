@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/log"
 	"go.uber.org/goleak"
 	"google.golang.org/grpc/resolver"
 
@@ -293,4 +294,97 @@ func TestResolver_BuildError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResolver_UpdatedEvent(t *testing.T) {
+	one := []*discovery.ServiceInstance{{Id: "a", Endpoints: []string{"grpc://10.0.0.1:8080"}}}
+	two := []*discovery.ServiceInstance{
+		{Id: "b", Endpoints: []string{"grpc://10.0.0.2:8080"}},
+		{Id: "a", Endpoints: []string{"grpc://10.0.0.1:8080"}},
+	}
+	twoReordered := []*discovery.ServiceInstance{two[1], two[0]}
+
+	tests := []struct {
+		name    string
+		updates [][]*discovery.ServiceInstance
+		want    []event
+	}{
+		{
+			name:    "first update",
+			updates: [][]*discovery.ServiceInstance{one},
+			want:    []event{{count: 1, warn: false}},
+		},
+		{
+			name:    "first update empty",
+			updates: [][]*discovery.ServiceInstance{nil},
+			want:    []event{{count: 0, warn: true}},
+		},
+		{
+			name:    "change",
+			updates: [][]*discovery.ServiceInstance{one, two},
+			want:    []event{{count: 1}, {count: 2}},
+		},
+		{
+			name:    "change to empty",
+			updates: [][]*discovery.ServiceInstance{one, nil},
+			want:    []event{{count: 1}, {count: 0, warn: true}},
+		},
+		{
+			name:    "unchanged set is not recorded",
+			updates: [][]*discovery.ServiceInstance{two, twoReordered, two},
+			want:    []event{{count: 2}},
+		},
+		{
+			name:    "unchanged empty set is not recorded",
+			updates: [][]*discovery.ServiceInstance{nil, nil},
+			want:    []event{{count: 0, warn: true}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := logtest.NewRecorder()
+			w := newFakeWatcher()
+			_, cc, err := build(t, &fakeDiscovery{watcher: w}, false, recorderLogger(rec), nil, "discovery:///svc")
+			require.NoError(t, err)
+
+			for _, u := range tt.updates {
+				w.updates <- u
+
+				cc.next(t)
+			}
+
+			var got []event
+
+			for _, r := range rec.Records() {
+				if r.EventName() != "webitel.grpc.resolver.updated" {
+					continue
+				}
+
+				var e event
+
+				for _, kv := range r.Attributes() {
+					switch kv.Key {
+					case "service.peer.name":
+						assert.Equal(t, "svc", kv.Value.AsString())
+					case "webitel.grpc.resolver.endpoint.count":
+						e.count = int(kv.Value.AsInt64())
+					}
+				}
+
+				e.warn = r.Severity() == log.SeverityWarn
+				if !e.warn {
+					assert.Equal(t, log.SeverityInfo, r.Severity())
+				}
+
+				got = append(got, e)
+			}
+
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+type event struct {
+	count int
+	warn  bool
 }

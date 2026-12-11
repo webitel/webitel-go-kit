@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"google.golang.org/grpc/resolver"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
+	"github.com/webitel/webitel-go-kit/infra/otel/semconv/v0.5.0/grpcconv"
 	"github.com/webitel/webitel-go-kit/pkg/logging"
 )
 
@@ -104,6 +107,10 @@ type discoveryResolver struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	once    sync.Once
+
+	// last and recorded belong to the watch goroutine.
+	last     []string
+	recorded bool
 }
 
 func (r *discoveryResolver) watch(ctx context.Context) {
@@ -152,9 +159,7 @@ func (r *discoveryResolver) update(ctx context.Context, instances []*discovery.S
 		endpoints = append(endpoints, EndpointWithInstance(addr, in))
 	}
 
-	if len(endpoints) == 0 {
-		r.b.log.WarnCtx(ctx, "no instances", logging.Str("service", r.service))
-	}
+	r.record(ctx, seen)
 
 	state := resolver.State{Endpoints: endpoints}
 	if r.b.selector != nil {
@@ -162,6 +167,26 @@ func (r *discoveryResolver) update(ctx context.Context, instances []*discovery.S
 	}
 	// An empty state makes the balancer return ErrBadResolverState, which is expected here.
 	_ = r.cc.UpdateState(state)
+}
+
+// record logs the update when it is the first or its address set differs from
+// the last recorded one.
+func (r *discoveryResolver) record(ctx context.Context, addrs map[string]struct{}) {
+	set := slices.Sorted(maps.Keys(addrs))
+	if r.recorded && slices.Equal(set, r.last) {
+		return
+	}
+
+	r.recorded, r.last = true, set
+
+	ev := grpcconv.NewResolverUpdatedEvent(r.service, len(set))
+	if len(set) == 0 {
+		r.b.log.WarnCtx(ctx, "resolver updated", logging.Ev(ev))
+
+		return
+	}
+
+	r.b.log.InfoCtx(ctx, "resolver updated", logging.Ev(ev))
 }
 
 // address returns the host:port of in for the builder's TLS mode, preferring
