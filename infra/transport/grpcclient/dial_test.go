@@ -899,15 +899,41 @@ func TestDial_SelectorMetrics(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond, "an empty update is recorded")
 }
 
-func TestDial_SelectorMetricsEgress(t *testing.T) {
-	reader := recordMetrics(t)
+func TestDial_EgressPolicyDisablesMetrics(t *testing.T) {
+	const callDuration = "grpc.client.call.duration"
 
+	addr := startServer(t, &testService{})
 	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
-	c := dial(t, "passthrough:///"+startServer(t, &testService{}), Config{}, WithEgressPolicy(allow))
 
-	require.NoError(t, call(t.Context(), c))
-	assert.Empty(t, selectorMetric[int64](t, reader, "grpc.lb.selector.failed_picks"))
-	assert.Empty(t, selectorMetric[int64](t, reader, "grpc.lb.selector.endpoints"))
+	tests := []struct {
+		name     string
+		opts     []Option
+		recorded bool
+	}{
+		{name: "without policy", recorded: true},
+		{name: "with policy", opts: []Option{WithEgressPolicy(allow)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := recordMetrics(t)
+			c := dial(t, "passthrough:///"+addr, Config{}, tt.opts...)
+
+			require.NoError(t, call(t.Context(), c))
+
+			var rm metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(t.Context(), &rm))
+
+			var got bool
+
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					got = got || m.Name == callDuration
+				}
+			}
+
+			assert.Equal(t, tt.recorded, got)
+		})
+	}
 }
 
 func TestDial_AttemptSpanInstance(t *testing.T) {
