@@ -14,6 +14,10 @@ const Component logging.Component = "grpc"
 
 const componentKey = "grpc.component"
 
+// redactedKeyPair replaces the pemfile warning that quotes the certificate
+// and private key files.
+const redactedKeyPair = "certificate and key do not match or are invalid; keeping the last good pair"
+
 // New returns a [grpclog.DepthLoggerV2] writing to the "grpc" component.
 func New(l *logging.Logger) grpclog.DepthLoggerV2 {
 	return &logger{log: l.WithComponent(Component)}
@@ -105,6 +109,7 @@ func (g *logger) print(lvl logging.Level, args []any) {
 	if !g.log.Enabled(ctx, lvl) {
 		return
 	}
+	args = redact(args)
 	g.log.Log(ctx, lvl, fmt.Sprint(args...), errorOf(args))
 }
 
@@ -113,6 +118,7 @@ func (g *logger) println(lvl logging.Level, args []any) {
 	if !g.log.Enabled(ctx, lvl) {
 		return
 	}
+	args = redact(args)
 	g.log.Log(ctx, lvl, sprintln(args), errorOf(args))
 }
 
@@ -130,6 +136,7 @@ func (g *logger) depth(lvl logging.Level, args []any) {
 		return
 	}
 
+	args = redact(args)
 	var component logging.Field
 	if len(args) > 1 {
 		if name, ok := componentName(args[0]); ok {
@@ -138,6 +145,20 @@ func (g *logger) depth(lvl logging.Level, args []any) {
 		}
 	}
 	g.log.Log(ctx, lvl, sprintln(args), component, errorOf(args))
+}
+
+// redact replaces the message of a pemfile component log that quotes
+// tls.X509KeyPair arguments. Component loggers of grpclog pass the
+// "[component]" prefix as the first argument and the formatted message as the
+// second.
+func redact(args []any) []any {
+	if len(args) < 2 || args[0] != "[pemfile]" {
+		return args
+	}
+	if msg, ok := args[1].(string); !ok || !strings.HasPrefix(msg, "tls.X509KeyPair(") {
+		return args
+	}
+	return []any{args[0], redactedKeyPair}
 }
 
 // componentName truncate leading and trailing brackets: [component] -> component
