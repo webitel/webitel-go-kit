@@ -63,6 +63,7 @@ func (c *Client) ForObject(objClass string) (*ObjectClient, error) {
 	if objClass == "" {
 		return nil, errors.New("object required")
 	}
+
 	return &ObjectClient{
 		objClass: objClass,
 		client:   c,
@@ -78,23 +79,30 @@ func (c *Client) Send(ctx context.Context, domainID int64, objClass string, mess
 	if objClass == "" {
 		return "", errors.New("no object")
 	}
+
 	if message == nil {
 		return "", errors.New("message required")
 	}
+
 	if domainID <= 0 {
 		return "", errors.New("domain required")
 	}
+
 	if err = ValidateMessage(message); err != nil {
 		return "", err
 	}
+
 	message.OperationID = uuid.NewString()
+
 	body, err := json.Marshal(message)
 	if err != nil {
 		return "", err
 	}
+
 	if err = c.publisher.Publish(ctx, Exchange, formatKey(domainID, objClass), body, nil); err != nil {
 		return message.OperationID, err
 	}
+
 	return message.OperationID, nil
 }
 
@@ -104,6 +112,7 @@ func (c *ObjectClient) Send(ctx context.Context, domainID int64, message *Messag
 	if c == nil {
 		return "", errors.New("logger is nil")
 	}
+
 	if c.client == nil {
 		return "", errors.New("no parent logger")
 	}
@@ -125,18 +134,23 @@ func formatKey(domainID int64, objClass string) string {
 // create and update.
 func ValidateMessage(message *Message) error {
 	var errs []error
+
 	if message == nil {
 		return errors.New("message required")
 	}
+
 	if message.UserIP == "" {
 		errs = append(errs, errors.New("user ip required"))
 	}
+
 	if message.UserID <= 0 {
 		errs = append(errs, errors.New("user id required"))
 	}
+
 	if message.Date <= 0 {
 		errs = append(errs, errors.New("date required"))
 	}
+
 	switch message.Action {
 	case CreateAction.String():
 		fallthrough
@@ -148,8 +162,10 @@ func ValidateMessage(message *Message) error {
 	default:
 		return errors.New("invalid action")
 	}
+
 	if len(errs) == 0 {
 		return nil
 	}
+
 	return errors.Join(errs...)
 }

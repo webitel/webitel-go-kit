@@ -15,7 +15,7 @@ type ctxKey struct{}
 
 type recordingPublisher struct {
 	calls      int
-	ctx        context.Context
+	ctxValue   any
 	exchange   string
 	routingKey string
 	body       []byte
@@ -25,14 +25,16 @@ type recordingPublisher struct {
 
 func (p *recordingPublisher) Publish(ctx context.Context, exchange, routingKey string, body []byte, headers amqp.Table) error {
 	p.calls++
-	p.ctx = ctx
+	p.ctxValue = ctx.Value(ctxKey{})
 	p.exchange = exchange
 	p.routingKey = routingKey
 	p.body = body
 	p.headers = headers
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+
 	return p.err
 }
 
@@ -60,8 +62,10 @@ func TestNew(t *testing.T) {
 			if tt.wantErr {
 				require.Error(t, err)
 				assert.Nil(t, c)
+
 				return
 			}
+
 			require.NoError(t, err)
 			assert.NotNil(t, c)
 		})
@@ -88,6 +92,7 @@ func TestSend(t *testing.T) {
 				if err != nil {
 					return "", err
 				}
+
 				return oc.Send(ctx, 1, msg)
 			},
 		},
@@ -97,6 +102,7 @@ func TestSend(t *testing.T) {
 			pub := &recordingPublisher{}
 			c, err := New(pub)
 			require.NoError(t, err)
+
 			msg := newTestMessage()
 
 			id, err := tt.send(c, msg)
@@ -106,7 +112,8 @@ func TestSend(t *testing.T) {
 			assert.Equal(t, "logger", pub.exchange)
 			assert.Equal(t, "logger.1.cases", pub.routingKey)
 			assert.Nil(t, pub.headers)
-			assert.Equal(t, "req-1", pub.ctx.Value(ctxKey{}))
+			assert.Equal(t, "req-1", pub.ctxValue)
+
 			_, err = uuid.Parse(id)
 			require.NoError(t, err)
 			assert.Equal(t, id, msg.OperationID)
@@ -119,6 +126,7 @@ func TestSendValidationErrorReturnsEmptyID(t *testing.T) {
 	pub := &recordingPublisher{}
 	c, err := New(pub)
 	require.NoError(t, err)
+
 	msg := newTestMessage()
 	msg.UserIP = ""
 
@@ -147,6 +155,7 @@ func TestSendCanceled(t *testing.T) {
 	pub := &recordingPublisher{}
 	c, err := New(pub)
 	require.NoError(t, err)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -177,6 +186,7 @@ func TestObjectClient_Send(t *testing.T) {
 	invalid := func(mutate func(*Message)) *Message {
 		m := valid(CreateAction)
 		mutate(m)
+
 		return m
 	}
 
@@ -205,6 +215,7 @@ func TestObjectClient_Send(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pub := &recordingPublisher{}
+
 			oc := &ObjectClient{objClass: tt.objClass}
 			if !tt.noParent {
 				oc.client = &Client{publisher: pub}
@@ -215,8 +226,10 @@ func TestObjectClient_Send(t *testing.T) {
 			if tt.wantErr {
 				require.Error(t, err)
 				assert.Zero(t, pub.calls)
+
 				return
 			}
+
 			require.NoError(t, err)
 			assert.Equal(t, 1, pub.calls)
 		})

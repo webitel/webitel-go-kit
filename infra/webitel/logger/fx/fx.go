@@ -22,7 +22,5 @@ import (
 
 // Module provides *logger.Client. It needs a logger.Publisher in the graph.
 func Module() fx.Option {
-	return fx.Module("logger", fx.Provide(func(p logger.Publisher) (*logger.Client, error) {
-		return logger.New(p)
-	}))
+	return fx.Module("logger", fx.Provide(logger.New))
 }
