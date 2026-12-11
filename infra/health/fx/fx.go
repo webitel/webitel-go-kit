@@ -93,6 +93,9 @@ func Module(cfg Config, opts ...health.Option) fx.Option {
 // Shutdown drains the registry when the application stops. fx runs stop hooks
 // in reverse order, so place it after every server: the drain then runs before
 // any of them stops.
+//
+// It is not needed next to transportfx.Server, which drains the registry
+// itself before it stops the server. Keep it for applications without one.
 func Shutdown() fx.Option {
 	return fx.Invoke(func(lc fx.Lifecycle, h *health.Registry, s settings) {
 		lc.Append(fx.Hook{
