@@ -11,16 +11,23 @@ import (
 	authpb "buf.build/gen/go/webitel/webitel-go/protocolbuffers/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/webitel/webitel-go-kit/infra/discovery"
+	"github.com/webitel/webitel-go-kit/infra/transport/grpcclient"
+	"github.com/webitel/webitel-go-kit/pkg/logging"
 )
 
 type authServer struct {
 	authgrpc.UnimplementedAuthServer
 	calls atomic.Int32
+}
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
 }
 
 func (s *authServer) UserInfo(ctx context.Context, _ *authpb.UserinfoRequest) (*authpb.Userinfo, error) {
@@ -74,12 +81,13 @@ func (w *stubWatcher) Stop() error {
 	return nil
 }
 
-func startServer(t *testing.T) (*authServer, string) {
+func startServer(t *testing.T, opts ...grpc.ServerOption) (*authServer, string) {
 	t.Helper()
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	srv := grpc.NewServer()
+
+	srv := grpc.NewServer(opts...)
 	s := &authServer{}
 	authgrpc.RegisterAuthServer(srv, s)
 	go func() { _ = srv.Serve(lis) }()
@@ -111,7 +119,7 @@ func TestDial(t *testing.T) {
 			_, addr := startServer(t)
 			d := &stubDiscovery{service: tt.service, addr: addr, watching: make(chan string, 4)}
 
-			c, err := Dial(context.Background(), d, tt.opts...)
+			c, err := Dial(d, grpcclient.Config{}, tt.opts...)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = c.Close() })
 
@@ -123,11 +131,44 @@ func TestDial(t *testing.T) {
 	}
 }
 
+func TestDialOptions(t *testing.T) {
+	_, addr := startServer(t)
+	d := &stubDiscovery{service: DefaultService, addr: addr, watching: make(chan string, 4)}
+
+	var intercepted atomic.Bool
+
+	c, err := Dial(d, grpcclient.Config{},
+		WithLogger(logging.New()),
+		WithDialOptions(grpc.WithChainUnaryInterceptor(func(
+			ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
+		) error {
+			intercepted.Store(true)
+
+			return invoker(ctx, method, req, reply, cc, opts...)
+		})),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+
+	_, err = session(t, c)
+	require.NoError(t, err)
+	assert.True(t, intercepted.Load(), "WithDialOptions reaches the connection")
+}
+
+func TestDialTLSMissingCA(t *testing.T) {
+	d := &stubDiscovery{service: DefaultService, watching: make(chan string, 4)}
+
+	c, err := Dial(d, grpcclient.Config{TLS: grpcclient.TLS{Enabled: true}})
+	require.Error(t, err)
+	assert.Nil(t, c)
+	assert.Contains(t, err.Error(), "auth: dial "+DefaultService+":")
+}
+
 func TestDialCachesAndCloses(t *testing.T) {
 	s, addr := startServer(t)
 	d := &stubDiscovery{service: DefaultService, addr: addr, watching: make(chan string, 4)}
 
-	c, err := Dial(context.Background(), d)
+	c, err := Dial(d, grpcclient.Config{})
 	require.NoError(t, err)
 
 	_, err = session(t, c)
@@ -147,7 +188,7 @@ func TestDialCachesAndCloses(t *testing.T) {
 }
 
 func TestDialNilDiscovery(t *testing.T) {
-	c, err := Dial(context.Background(), nil)
+	c, err := Dial(nil, grpcclient.Config{})
 	assert.Error(t, err)
 	assert.Nil(t, c)
 }

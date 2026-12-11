@@ -240,7 +240,7 @@ func TestNewAuthorizerRejectsBadInput(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// An interceptor like the one in pkg/interceptors: grpc.Method must work inside a real server.
+// An interceptor like the one grpcserver runs for its AuthFunc: grpc.Method must work inside a real server.
 func TestAuthorizeInRealServer(t *testing.T) {
 	a := newTestAuthorizer(t, &fakeClient{resp: testInfo()}, testAPI)
 
