@@ -44,9 +44,9 @@ fx.Provide(func(c *auth.Client) grpcserver.AuthFunc { return c.Authenticate })
 ```
 
 With a `WebitelAPI` the module already provides one, and a second `AuthFunc` makes
-`fx.New` fail. `fx.Decorate` wraps the provided one.
+`fx.New` fail.
 
-To add a check on top of the authorization, decorate the `AuthFunc`:
+To add a check on top of the provided one, wrap it with `fx.Decorate`:
 
 ```go
 fx.Decorate(func(next grpcserver.AuthFunc) grpcserver.AuthFunc {
@@ -66,7 +66,7 @@ fx.Decorate(func(next grpcserver.AuthFunc) grpcserver.AuthFunc {
 | Field | Default | Meaning |
 |---|---|---|
 | `Service` | `go.webitel.app` | discovery name of the auth service |
-| `TLS` | zero (no TLS) | `grpcclient.TLS`: `Enabled`, `CA`, `Cert`, `Key` PEM files, reloaded on change |
+| `TLS` | zero (no TLS) | `grpcclient.TLS`: `Enabled`, `CA`, `Cert`, `Key` PEM files, reloaded on change; `ServerName` is the host name the server certificate is verified for, by default `Service` |
 | `CacheTTL` | 10s | session cache TTL |
 | `DisableCache` | false | turns the session cache off |
 | `CacheSize` | 10000 | max cached sessions |
@@ -80,5 +80,6 @@ GOWORK=off go vet ./...
 GOWORK=off go test -race ./...
 ```
 
-The tests use `fxtest` with a discovery provider that is never called: gRPC
-builds the resolver on the first RPC, and the tests make none.
+The tests use `fxtest` with a discovery provider whose `GetWatcher` returns an
+error: gRPC builds the resolver on the first RPC, and only the close-on-stop
+test makes one, which must fail on the closed connection.
