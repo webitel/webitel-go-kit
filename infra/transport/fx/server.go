@@ -23,6 +23,7 @@ type serverParams struct {
 	Auth       grpcserver.AuthFunc `optional:"true"`
 	Health     *health.Registry    `optional:"true"`
 	Options    []grpcserver.Option `group:"grpcserver.options"`
+	Conns      []connMarker        `group:"transportfx.conns"`
 }
 
 type serverResult struct {
@@ -32,20 +33,8 @@ type serverResult struct {
 	Endpoint discovery.Endpoint `group:"discovery.endpoints"`
 }
 
-// Server provides *grpcserver.Server, starts it on the application's start
-// and stops it on stop, draining the health registry first. It reads from the
-// graph an optional *logging.Logger, an optional grpcserver.AuthFunc, an
-// optional *health.Registry and grpcserver.Option values of the
-// "grpcserver.options" group. It adds the server's endpoint to the
-// "discovery.endpoints" group.
-//
-// Options apply in this order: the graph values, the group, then opts; the
-// last one wins, so grpcserver.WithoutAuth in opts overrides an AuthFunc of
-// the graph. Without an AuthFunc and without grpcserver.WithoutAuth the
-// application fails to build.
-//
-// If the server stops serving before the application stops, the module calls
-// fx.Shutdowner with exit code 1; grpcserver logs the serve error.
+// Server drains the health registry before it stops the server, so
+// healthfx.Shutdown is not needed with it.
 func Server(cfg grpcserver.Config, opts ...grpcserver.Option) fx.Option {
 	return fx.Options(
 		fx.Provide(func(p serverParams) (serverResult, error) {

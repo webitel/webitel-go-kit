@@ -47,6 +47,7 @@ require (
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.8.1 // indirect
+	github.com/webitel/webitel-go-kit/infra/otel v0.7.2-0.20261211143839-6e75a8ee3372 // indirect
 	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261215190447-08efccb7e745 // indirect
 	github.com/webitel/webitel-go-kit/pkg/hostaddr v0.1.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
