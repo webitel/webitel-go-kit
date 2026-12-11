@@ -43,6 +43,7 @@ func rejectAll(ctx context.Context) (context.Context, error) {
 type testService struct {
 	testgrpc.UnimplementedTestServiceServer
 
+	unaryCall           func(context.Context, *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error)
 	streamingOutputCall func(*testgrpc.StreamingOutputCallRequest, grpc.ServerStreamingServer[testgrpc.StreamingOutputCallResponse]) error
 }
 
@@ -50,7 +51,11 @@ func (s *testService) EmptyCall(context.Context, *testgrpc.Empty) (*testgrpc.Emp
 	return &testgrpc.Empty{}, nil
 }
 
-func (s *testService) UnaryCall(context.Context, *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
+func (s *testService) UnaryCall(ctx context.Context, req *testgrpc.SimpleRequest) (*testgrpc.SimpleResponse, error) {
+	if s.unaryCall != nil {
+		return s.unaryCall(ctx, req)
+	}
+
 	return &testgrpc.SimpleResponse{}, nil
 }
 

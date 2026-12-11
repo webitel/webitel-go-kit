@@ -24,6 +24,7 @@ type serverParams struct {
 	Auth       grpcserver.AuthFunc `optional:"true"`
 	Health     *health.Registry    `optional:"true"`
 	Options    []grpcserver.Option `group:"grpcserver.options"`
+	Conns      []connMarker        `group:"transportfx.conns"`
 }
 
 type serverResult struct {
@@ -34,11 +35,11 @@ type serverResult struct {
 }
 
 // Server provides *grpcserver.Server, starts it on the application's start
-// and stops it on stop, draining the health registry first. It reads from the
-// graph an optional *logging.Logger, an optional grpcserver.AuthFunc, an
-// optional *health.Registry and grpcserver.Option values of the
-// "grpcserver.options" group. It adds the server's endpoint to the
-// "discovery.endpoints" group.
+// and stops it on stop, draining the health registry first; the connections
+// of [Conn] close after it. It reads from the graph an optional
+// *logging.Logger, an optional grpcserver.AuthFunc, an optional
+// *health.Registry and grpcserver.Option values of the "grpcserver.options"
+// group. It adds the server's endpoint to the "discovery.endpoints" group.
 //
 // Options apply in this order: the graph values, the group, then opts; the
 // last one wins, so grpcserver.WithoutAuth in opts overrides an AuthFunc of

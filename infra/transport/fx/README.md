@@ -87,8 +87,10 @@ without fx.
 
 On stop the hooks run in this order: deregister from discovery, drain the
 health registry (`Registry.Shutdown`, holds the node not-ready for
-`DrainHold`), then `grpcserver.Stop` (`GracefulStop`, forced after
-`ShutdownTimeout`). With `transportfx.Server` do not add `healthfx.Shutdown()`:
+`DrainHold`), `grpcserver.Stop` (`GracefulStop`, forced after
+`ShutdownTimeout`), then close the connections of `transportfx.Conn`. Handlers
+can call downstream services until the server has stopped, whatever order the
+options are listed in. With `transportfx.Server` do not add `healthfx.Shutdown()`:
 the server drains the registry itself. Keep `healthfx.Shutdown()` for
 applications without a server.
 
@@ -120,7 +122,7 @@ read, and the process keeps running without a server.
 ## Connections and clients
 
 `transportfx.Conn(target, cfg, opts...)` provides a `*grpc.ClientConn` to
-`target` and closes it on stop. It reads an optional `discovery.DiscoveryProvider`
+`target` and closes it on stop, after the server has stopped. It reads an optional `discovery.DiscoveryProvider`
 and an optional `*logging.Logger` from the graph and passes them to
 `grpcclient.Dial` before `opts`. `cfg` is passed explicitly because one service
 can call targets with mTLS and without TLS.
