@@ -1,6 +1,9 @@
 package authfx
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -21,9 +24,14 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
-// fakeDiscovery is never called: gRPC builds the resolver on the first RPC, and
-// the tests make none.
+// fakeDiscovery fails the watcher that gRPC builds on the first RPC. Only
+// TestModule_ClosesOnStop makes an RPC, and it expects the closed connection to
+// refuse it before that point.
 type fakeDiscovery struct{ discovery.DiscoveryProvider }
+
+func (fakeDiscovery) GetWatcher(context.Context, string) (discovery.Watcher, error) {
+	return nil, errors.New("fakeDiscovery: no watcher")
+}
 
 type fakeAPI map[string]struct {
 	ObjClass       string
@@ -102,12 +110,17 @@ func TestModule_AuthFunc(t *testing.T) {
 		app := fxtest.New(t, supplyDiscovery(), Module(Config{}, api), fx.Populate(&fn))
 		defer app.RequireStart().RequireStop()
 
-		assert.NotNil(t, fn)
+		require.NotNil(t, fn)
+
+		// Authorize rejects a call without a method; Client.Authenticate would
+		// fail on the missing token instead.
+		_, err := fn(t.Context())
+		assert.ErrorIs(t, err, auth.ErrMethodUnknown)
 	})
 
 	t.Run("not provided without webitelAPI", func(t *testing.T) {
 		err := fx.ValidateApp(supplyDiscovery(), Module(Config{}, nil), fx.Invoke(func(grpcserver.AuthFunc) {}))
-		assert.Error(t, err)
+		assert.ErrorContains(t, err, "missing type: grpcserver.AuthFunc")
 	})
 }
 
@@ -131,6 +144,7 @@ func TestModule_ClosesOnStop(t *testing.T) {
 
 	_, err := c.Session(t.Context(), "t")
 	require.ErrorIs(t, err, auth.ErrUnavailable)
+	require.NotContains(t, fmt.Sprintf("%v", err), "no watcher", "the call must fail on the closed connection, not on discovery")
 }
 
 func TestModule_TLSPassedToDial(t *testing.T) {
