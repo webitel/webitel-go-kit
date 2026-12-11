@@ -1,27 +1,23 @@
 package ratelimit
 
 import (
-	"net/http"
-
-	"github.com/webitel/webitel-go-kit/infra/errors"
+	"github.com/webitel/webitel-go-kit/pkg/errors"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 var (
-	// HTTP: (#403) Forbidden
-	// GRPC: (#7) PERMISSION_DENIED
-	ErrForbidden = errors.Forbidden(
-		errors.Status("FORBIDDEN"),
-		errors.Message("service: forbidden request"),
+	// ErrForbidden is returned when the request is denied for all.
+	ErrForbidden error = errors.New(
+		"service: forbidden request",
+		errors.WithCode(codes.PermissionDenied),
+		errors.WithID("FORBIDDEN"),
 	)
-	// HTTP: (#429) Too Many Requests
-	// GRPC: (#8) RESOURCE_EXHAUSTED
-	ErrFloodWait = errors.New(
-		errors.Code(http.StatusTooManyRequests),
-		errors.Status("FLOOD_WAIT"), // RATE_LIMIT // TOO_MANY_REQUESTS
-		errors.Message("service: too many requests"),
-		// 429, // http.StatusTooManyRequests    // ~ grpc.codes.ResourceExhausted ?
-		// 503, // http.StatusServiceUnavailable // ~ grpc.codes.Unavailable !
+	// ErrFloodWait is returned when the rate limit is exceeded.
+	ErrFloodWait error = errors.New(
+		"service: too many requests",
+		errors.WithCode(codes.ResourceExhausted),
+		errors.WithID("FLOOD_WAIT"),
 	)
 )
 
@@ -30,17 +26,22 @@ type Error struct {
 	res Status
 }
 
-// Rate-Limit Status associated
+// Status returns the associated Rate-Limit status.
 func (e *Error) Status() Status {
 	return e.res
 }
 
-// Error message details
+// Error returns the message of [ErrFloodWait].
 func (e *Error) Error() string {
-	return ErrFloodWait.Message
+	return ErrFloodWait.Error()
 }
 
-// GRPCStatus implements grpc.FromError(err).(*Status)
+// Unwrap returns [ErrFloodWait].
+func (e *Error) Unwrap() error {
+	return ErrFloodWait
+}
+
+// GRPCStatus returns the gateway status of [ErrFloodWait].
 func (e *Error) GRPCStatus() *status.Status {
-	return ErrFloodWait.GRPCStatus()
+	return errors.Status(errors.Code(ErrFloodWait), errors.ID(ErrFloodWait), ErrFloodWait.Error())
 }

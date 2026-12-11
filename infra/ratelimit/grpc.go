@@ -4,9 +4,12 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"time"
 
+	"github.com/webitel/webitel-go-kit/pkg/errors"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // // GrpcAddress [Value]
@@ -76,9 +79,7 @@ func GrpcUnaryServerInterceptor(front Handler) grpc.UnaryServerInterceptor {
 
 		// if !status.OK() {}
 
-		ctx, err = GrpcResponse(ctx, status)
-		if err != nil {
-			// Forbidden / Denied !
+		if err := GrpcResponse(ctx, status); err != nil {
 			return nil, err
 		}
 
@@ -87,48 +88,66 @@ func GrpcUnaryServerInterceptor(front Handler) grpc.UnaryServerInterceptor {
 	}
 }
 
-func GrpcResponse(ctx context.Context, res *Status) (context.Context, error) {
+// forbiddenError is [ErrForbidden] that a gRPC server sends as PermissionDenied
+// with the API Gateway body.
+type forbiddenError struct{}
 
+// Error returns the message of [ErrForbidden].
+func (forbiddenError) Error() string {
+	return ErrForbidden.Error()
+}
+
+// Unwrap returns [ErrForbidden].
+func (forbiddenError) Unwrap() error {
+	return ErrForbidden
+}
+
+// GRPCStatus returns the gateway status of [ErrForbidden].
+func (forbiddenError) GRPCStatus() *status.Status {
+	return errors.Status(errors.Code(ErrForbidden), errors.ID(ErrForbidden), ErrForbidden.Error())
+}
+
+// grpcRetryPushbackMS is the trailer (gRFC A6) that tells the client how long
+// to wait before the next attempt, in milliseconds.
+const grpcRetryPushbackMS = "grpc-retry-pushback-ms"
+
+// GrpcResponse reports the rate-limit status of a call. The limits go to the
+// response trailers, so a rejected call stays a Trailers-Only response.
+func GrpcResponse(ctx context.Context, res *Status) error {
 	if res == nil {
-		// Not affected !
-		return ctx, nil
+		return nil
 	}
 
 	if res.Limit == 0 {
-		// No [Limit] applied !
-		// Check permitted ?
 		if res.Allowed > 0 {
-			// +[ALLOWED]
-			return ctx, nil
+			return nil
 		}
-		// -[DENIED] for ALL !
-		return ctx, ErrForbidden
+		return forbiddenError{}
 	}
 
-	head := make([]string, 0, (4 * 2)) // kv.. == 2
-	headQuota := func(key string, quota int64) {
-		if quota == 0 {
+	trailer := make([]string, 0, 5*2)
+	add := func(key string, value int64) {
+		if value == 0 {
 			return
 		}
-		head = append(head, key, strconv.FormatInt(quota, 10))
+		trailer = append(trailer, key, strconv.FormatInt(value, 10))
 	}
 
-	headQuota(H2LimitQuota, int64(res.Limit))
-	// headQuota("X-RateLimit-Allowed", 1) // ~ res.Allowed
-	headQuota(H2LimitRemaining, int64(res.Remaining))
-	headQuota(H2LimitResetAfter, MinSeconds(res.ResetAfter))
+	add(H2LimitQuota, int64(res.Limit))
+	add(H2LimitRemaining, int64(res.Remaining))
+	add(H2LimitResetAfter, MinSeconds(res.ResetAfter))
 
 	if !res.OK() {
-		headQuota(H2RetryAfter, MinSeconds(res.RetryAfter))
+		add(H2RetryAfter, MinSeconds(res.RetryAfter))
+		if 0 < res.RetryAfter && res.RetryAfter <= time.Second {
+			add(grpcRetryPushbackMS, int64((res.RetryAfter+time.Millisecond-1)/time.Millisecond))
+		}
 	}
 
-	// populate [X-RateLimit-*] status details
-	if len(head) > 0 {
-		ctx = metadata.AppendToOutgoingContext(
-			ctx, head...,
-		)
+	if len(trailer) > 0 {
+		// The metadata is informational, so a call without a server stream is not failed.
+		_ = grpc.SetTrailer(ctx, metadata.Pairs(trailer...))
 	}
 
-	// respond
-	return ctx, res.Err()
+	return res.Err()
 }
