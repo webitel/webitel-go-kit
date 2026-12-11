@@ -133,8 +133,7 @@ read, and the process keeps running without a server.
 `transportfx.Conn(target, cfg, opts...)` provides a `*grpc.ClientConn` to
 `target` and closes it on stop, after the server has stopped. It reads an
 optional `discovery.DiscoveryProvider` and an optional `*logging.Logger` from
-the graph and passes them to `grpcclient.Dial` before `opts`. `cfg` is passed explicitly because one service
-can call targets with mTLS and without TLS.
+the graph and passes them to `grpcclient.Dial` before `opts`.
 
 The connection is named `grpcclient:<target>` in the graph. A second `Conn` with
 the same target fails the build.
