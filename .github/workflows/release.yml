@@ -54,6 +54,7 @@ on:
           - infra/ratelimit/mux
           - infra/sqldb
           - infra/transport
+          - infra/transport/fx
           - infra/webitel/auth
           - infra/webitel/auth/fx
           - pkg/cache
