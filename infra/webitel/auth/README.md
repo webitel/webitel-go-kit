@@ -32,7 +32,7 @@ if err != nil {
     return err
 }
 
-srv, err := grpcserver.New(cfg, grpcserver.WithAuth(authorizer.Authorize))
+srv, err := grpcserver.New(grpcserver.Config{Addr: ":8080"}, grpcserver.WithAuth(authorizer.Authorize))
 ```
 
 With an own connection, `auth.New(authgrpc.NewAuthClient(conn))` builds the client; `Close` then leaves the connection to the caller.

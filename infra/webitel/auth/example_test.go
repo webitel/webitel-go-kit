@@ -9,7 +9,7 @@ import (
 )
 
 // Full service wiring; grpcserver of infra/transport runs the AuthFunc as an interceptor
-// (infra/webitel/auth/fx and transportfx do this wiring):
+// (infra/webitel/auth/fx provides it in an fx application):
 //
 //	client, err := auth.Dial(discovery, grpcclient.Config{TLS: tlsCfg})
 //	if err != nil {

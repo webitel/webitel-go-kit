@@ -11,6 +11,7 @@ require (
 	github.com/webitel/webitel-go-kit/pkg/cache v0.0.0-20261106130513-5e2a34b11df1
 	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261208113943-e4d3e71fd0ca
 	github.com/webitel/webitel-go-kit/pkg/logging v0.1.1
+	go.uber.org/goleak v1.3.0
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.12
 )

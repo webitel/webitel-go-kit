@@ -22,6 +22,7 @@ import (
 	authpb "buf.build/gen/go/webitel/webitel-go/protocolbuffers/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -35,6 +36,10 @@ import (
 type authServer struct {
 	authgrpc.UnimplementedAuthServer
 	calls atomic.Int32
+}
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
 }
 
 func (s *authServer) UserInfo(ctx context.Context, _ *authpb.UserinfoRequest) (*authpb.Userinfo, error) {
