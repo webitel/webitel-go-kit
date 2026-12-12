@@ -73,6 +73,24 @@ func generateFileContent(gen *protogen.Plugin, files []*protogen.File, g *protog
 
 	g.P("}")
 	g.P()
+
+	generateRule(g)
+}
+
+func generateRule(g *protogen.GeneratedFile) {
+	g.P("func (s WebitelServicesInfo) Rule(service, method string) (class string, licenses []string, action int, ok bool) {")
+	g.P("svc, ok := s[service]")
+	g.P(`if !ok || svc.ObjClass == "" {`)
+	g.P(`return "", nil, 0, false`)
+	g.P("}")
+	g.P("m, ok := svc.WebitelMethods[method]")
+	g.P("if !ok {")
+	g.P(`return "", nil, 0, false`)
+	g.P("}")
+	g.P()
+	g.P("return svc.ObjClass, svc.AdditionalLicenses, m.Access, true")
+	g.P("}")
+	g.P()
 }
 
 func generateType(g *protogen.GeneratedFile) {

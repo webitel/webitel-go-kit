@@ -37,6 +37,7 @@ on:
         type: choice
         options:
           - appconfig
+          - cmd/protoc-gen-go-webitel
           - infra/discovery
           - infra/discovery/fx
           - infra/errors
@@ -65,8 +66,8 @@ on:
           - pkg/logging
           - pkg/presign
           - pkg/safemap
-          - pkg/watcher
           - pkg/sqlkit
+          - pkg/watcher
 
       bump:
         description: 'How to bump the version'

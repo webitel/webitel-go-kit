@@ -21,6 +21,19 @@ type fakeAPI map[string]struct {
 	WebitelMethods map[string]struct{ Access int }
 }
 
+func (a fakeAPI) Rule(service, method string) (class string, licenses []string, action int, ok bool) {
+	svc, ok := a[service]
+	if !ok || svc.ObjClass == "" {
+		return "", nil, 0, false
+	}
+	m, ok := svc.WebitelMethods[method]
+	if !ok {
+		return "", nil, 0, false
+	}
+
+	return svc.ObjClass, nil, m.Access, true
+}
+
 var api = fakeAPI{"Forms": {ObjClass: "forms", WebitelMethods: map[string]struct{ Access int }{"Search": {Access: 1}}}}
 
 func supplyDiscovery() fx.Option {
@@ -73,16 +86,5 @@ func TestModule_WithoutWebitelAPI(t *testing.T) {
 	err := fx.ValidateApp(supplyDiscovery(), Module(Config{}, nil), fx.Invoke(func(*auth.Authorizer) {}))
 	if err == nil {
 		t.Error("an Authorizer must not be provided without a WebitelAPI")
-	}
-}
-
-func TestModule_RejectsBadAPI(t *testing.T) {
-	if err := fx.ValidateApp(supplyDiscovery(), Module(Config{}, "not a map"), fx.Invoke(func(*auth.Authorizer) {})); err != nil {
-		t.Fatalf("graph is wired incorrectly: %v", err)
-	}
-
-	app := fx.New(fx.NopLogger, supplyDiscovery(), Module(Config{}, "not a map"))
-	if app.Err() == nil {
-		t.Error("an invalid WebitelAPI must fail at startup")
 	}
 }
