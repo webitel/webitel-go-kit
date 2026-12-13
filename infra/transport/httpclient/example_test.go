@@ -3,6 +3,7 @@ package httpclient_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -49,4 +50,17 @@ func ExampleNew_internalTargets() {
 		log.Fatal(err)
 	}
 	_ = resp.Body.Close()
+}
+
+func ExampleClient() {
+	client, err := httpclient.New(httpclient.Config{},
+		httpclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	_, err = client.Get("http://user:pass@hooks.example:8080/notify?token=secret")
+	fmt.Println(err)
+	// Output: Get "http://REDACTED:REDACTED@hooks.example:8080/notify?token=REDACTED": egress: address not allowed: port 8080
 }

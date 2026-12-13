@@ -134,7 +134,9 @@ egress.Policy{Allow: []string{"10.20.0.0/16", "crm.corp.example", ".hooks.exampl
 ## HTTP client
 
 `httpclient.New` returns a client with timeouts, a response size limit,
-redirect rules, TLS from PEM files and OpenTelemetry.
+redirect rules, TLS from PEM files and OpenTelemetry. Its errors carry the URL
+without query values and passwords; an SDK that takes an `*http.Client` gets
+`client.Client`.
 
 ```go
 client, err := httpclient.New(httpclient.Config{
