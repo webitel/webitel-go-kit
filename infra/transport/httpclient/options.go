@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"net"
 	"slices"
 
 	"github.com/webitel/webitel-go-kit/pkg/logging"
@@ -32,6 +33,8 @@ type options struct {
 
 	proxy       *ProxyConfig
 	proxyLoaded ProxyConfig // proxy with its file, loaded by validate
+
+	resolver *net.Resolver // resolver of the egress dialer, set by tests
 }
 
 func WithEgressPolicy(p egress.Policy) Option {

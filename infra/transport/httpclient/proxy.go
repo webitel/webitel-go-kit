@@ -19,9 +19,6 @@ const (
 	errorTypeNoProxy  transportconv.ErrorTypeAttr = "invalid_no_proxy"
 )
 
-// ProxyConfig holds the forward proxy settings of a client. The fields follow
-// the HTTP_PROXY, HTTPS_PROXY and NO_PROXY environment variables; an empty
-// proxy URL sends that class of requests direct.
 type ProxyConfig struct {
 	HTTPProxy string
 
@@ -41,6 +38,15 @@ func FromEnvironment() ProxyConfig {
 
 // WithProxy sends requests through the forward proxy of cfg. With cfg.File,
 // [New] starts a goroutine that rereads the file for the rest of the process.
+//
+// With [WithEgressPolicy], the target a request names to the proxy (the
+// CONNECT target, or the host of an http request line) is resolved and checked
+// by the policy before the request goes to the proxy, except a host in
+// AllowHosts, which is not resolved but still limited by Ports; the proxy then
+// resolves the name itself. Requests that HTTP/2 sends over an open tunnel are
+// not checked again: they go to the destination checked when the tunnel was
+// opened. The proxy address comes from configuration and is dialed without
+// the policy.
 func WithProxy(cfg ProxyConfig) Option {
 	return func(o *options) { o.proxy = &cfg }
 }
@@ -79,8 +85,6 @@ func (c ProxyConfig) validate() error {
 	return nil
 }
 
-// parseProxyURL parses addr as x/net does: empty means no proxy and a bare
-// "host:port" is an http proxy. It also rejects an address without a host.
 func parseProxyURL(addr string) (*url.URL, error) {
 	if addr == "" {
 		return nil, nil
@@ -110,6 +114,12 @@ func parseProxyURL(addr string) (*url.URL, error) {
 
 	if u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
 		return nil, fmt.Errorf("invalid proxy address %q: missing host", redactAddr(addr))
+	}
+
+	switch u.Scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, fmt.Errorf("invalid proxy address %q: unsupported scheme %q", redactAddr(addr), u.Scheme)
 	}
 
 	return u, nil

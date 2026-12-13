@@ -40,8 +40,8 @@ func TestNew_Errors(t *testing.T) {
 		{"invalid policy", Config{}, []Option{WithEgressPolicy(egress.Policy{Allow: []string{"*"}})}, "Policy.Allow"},
 		{"negative timeout", Config{DialTimeout: -1}, []Option{WithInternalTargets()}, "DialTimeout"},
 		{"missing CA", Config{TLS: TLS{CA: "/nonexistent"}}, []Option{WithInternalTargets()}, "httpclient: "},
-		{"proxy with egress", Config{}, []Option{WithEgressPolicy(egress.Policy{}), WithProxy(ProxyConfig{HTTPProxy: "http://p:3128"})}, "WithProxy with WithEgressPolicy is not supported yet"},
 		{"invalid proxy", Config{}, []Option{WithInternalTargets(), WithProxy(ProxyConfig{HTTPProxy: "http://user:secret@"})}, "http_proxy"},
+		{"proxy scheme", Config{}, []Option{WithEgressPolicy(egress.Policy{}), WithProxy(ProxyConfig{HTTPProxy: "foo://user:secret@p:3128"})}, "unsupported scheme"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestNew_Defaults(t *testing.T) {
 
 	cfg, err := Config{}.withDefaults()
 	require.NoError(t, err)
-	tr, err := newTransport(cfg, &o)
+	tr, _, err := newTransport(cfg, &o)
 	require.NoError(t, err)
 
 	assert.Equal(t, 10*time.Second, cfg.DialTimeout)
@@ -110,7 +110,7 @@ func TestNew_TLSOptions(t *testing.T) {
 	WithInsecureSkipVerify()(&o)
 	WithTLSRenegotiation()(&o)
 
-	tr, err := newTransport(Config{}, &o)
+	tr, _, err := newTransport(Config{}, &o)
 	require.NoError(t, err)
 	assert.True(t, tr.TLSClientConfig.InsecureSkipVerify)
 	assert.Equal(t, tls.RenegotiateFreelyAsClient, tr.TLSClientConfig.Renegotiation)

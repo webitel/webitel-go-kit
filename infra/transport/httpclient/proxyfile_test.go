@@ -83,6 +83,7 @@ func TestProxyFile(t *testing.T) {
 		{"invalid yaml", ptr("https_proxy: [broken\n"), "", "", "invalid YAML"},
 		{"list value", ptr("https_proxy: [http://p:3128]\n"), "", "", "invalid YAML"},
 		{"invalid value", ptr("http_proxy: \"http://\"\n"), "", "", "http_proxy"},
+		{"unsupported scheme", ptr("http_proxy: socks4://p:1080\n"), "", "", "unsupported scheme"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -207,6 +208,7 @@ func TestProxyFileEvents(t *testing.T) {
 		{"read", "", "read"},
 		{"yaml", "http_proxy: [broken\n", "yaml"},
 		{"proxy url", "https_proxy: \"http://\"\n", "invalid_proxy_url"},
+		{"proxy scheme", "https_proxy: foo://p:3128\n", "invalid_proxy_url"},
 		{"no_proxy", "no_proxy: 10.0.0.256\n", "invalid_no_proxy"},
 	}
 	for _, tt := range tests {

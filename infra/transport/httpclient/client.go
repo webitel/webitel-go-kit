@@ -89,16 +89,23 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	}
 
 	// newTransport starts the TLS file provider, so it runs after every check.
-	t, err := newTransport(cfg, &o)
+	t, d, err := newTransport(cfg, &o)
 	if err != nil {
 		return nil, err
 	}
 
+	var rt http.RoundTripper = t
+
 	if o.proxy != nil {
-		t.Proxy = startProxySettings(o.proxyLoaded, *o.proxy, o.logger, t.CloseIdleConnections).proxyFor
+		proxy := startProxySettings(o.proxyLoaded, *o.proxy, o.logger, t.CloseIdleConnections).proxyFor
+		if d != nil {
+			rt = routeThroughProxy(t, d, proxy)
+		} else {
+			t.Proxy = proxy
+		}
 	}
 
-	return &Client{&http.Client{Transport: chain(t, &o), CheckRedirect: check}}, nil
+	return &Client{&http.Client{Transport: chain(rt, &o), CheckRedirect: check}}, nil
 }
 
 func (o *options) validate(cfg Config) error {
@@ -109,8 +116,6 @@ func (o *options) validate(cfg Config) error {
 		return errors.New("httpclient: WithEgressPolicy and WithInternalTargets cannot be combined")
 	case o.insecureSkipVerify && cfg.TLS.CA != "":
 		return errors.New("httpclient: WithInsecureSkipVerify cannot be combined with TLS.CA")
-	case o.proxy != nil && o.egress != nil:
-		return errors.New("httpclient: WithProxy with WithEgressPolicy is not supported yet")
 	}
 
 	if o.egress != nil {
@@ -137,7 +142,7 @@ func (o *options) validate(cfg Config) error {
 	return nil
 }
 
-func newTransport(cfg Config, o *options) (*http.Transport, error) {
+func newTransport(cfg Config, o *options) (*http.Transport, *egress.Dialer, error) {
 	dialer := net.Dialer{Timeout: cfg.DialTimeout, KeepAlive: 30 * time.Second}
 
 	t := &http.Transport{
@@ -151,13 +156,15 @@ func newTransport(cfg Config, o *options) (*http.Transport, error) {
 		ExpectContinueTimeout: time.Second,
 	}
 
+	var d *egress.Dialer
 	if o.egress != nil {
-		t.DialContext = (&egress.Dialer{Policy: *o.egress, Dialer: dialer}).DialContext
+		d = &egress.Dialer{Policy: *o.egress, Dialer: dialer, Resolver: o.resolver}
+		t.DialContext = d.DialContext
 	}
 
 	tlsCfg, err := tlsConfig(cfg.TLS)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if o.insecureSkipVerify {
 		tlsCfg.InsecureSkipVerify = true
@@ -167,7 +174,7 @@ func newTransport(cfg Config, o *options) (*http.Transport, error) {
 	}
 	t.TLSClientConfig = tlsCfg
 
-	return t, nil
+	return t, d, nil
 }
 
 func tlsConfig(c TLS) (*tls.Config, error) {
@@ -183,10 +190,7 @@ func tlsConfig(c TLS) (*tls.Config, error) {
 	return tlsconfig.HTTPClientConfig(p, c.CA != ""), nil
 }
 
-// chain wraps t in the layers selected by o, innermost first.
-func chain(t *http.Transport, o *options) http.RoundTripper {
-	var rt http.RoundTripper = t
-
+func chain(rt http.RoundTripper, o *options) http.RoundTripper {
 	if o.userAgent != "" {
 		rt = &userAgentTripper{next: rt, ua: o.userAgent}
 	}
