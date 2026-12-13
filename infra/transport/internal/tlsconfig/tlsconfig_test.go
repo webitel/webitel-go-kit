@@ -2,12 +2,20 @@ package tlsconfig
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -340,4 +348,224 @@ func replaceFile(t *testing.T, name string, data []byte) {
 	tmp := name + ".tmp"
 	require.NoError(t, os.WriteFile(tmp, data, 0o600))
 	require.NoError(t, os.Rename(tmp, name))
+}
+
+// emptySystemPool makes tests trust only the CA of the provider.
+func emptySystemPool(t *testing.T) {
+	t.Helper()
+
+	orig := systemCertPool
+	systemCertPool = func() (*x509.CertPool, error) { return x509.NewCertPool(), nil }
+	t.Cleanup(func() { systemCertPool = orig })
+}
+
+// startTLSServer starts a TLS server with a certificate from ca and a localhost URL.
+func startTLSServer(t *testing.T, ca *tlstest.CA, clientCAs *x509.CertPool, dnsNames ...string) (*httptest.Server, string) {
+	t.Helper()
+
+	_, certFile, keyFile := ca.Write(t, t.TempDir(), dnsNames...)
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	require.NoError(t, err)
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.TLS.PeerCertificates) > 0 {
+			_, _ = io.WriteString(w, r.TLS.PeerCertificates[0].SerialNumber.String())
+		}
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+	if clientCAs != nil {
+		srv.TLS.ClientCAs = clientCAs
+		srv.TLS.ClientAuth = tls.RequireAndVerifyClientCert
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	u, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+	return srv, "https://localhost:" + u.Port()
+}
+
+func httpClient(cfg *tls.Config) *http.Client {
+	tr := &http.Transport{TLSClientConfig: cfg}
+	return &http.Client{Transport: tr, Timeout: 5 * time.Second}
+}
+
+func get(t *testing.T, c *http.Client, target string) (string, error) {
+	t.Helper()
+
+	t.Cleanup(c.CloseIdleConnections)
+	resp, err := c.Get(target)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	return string(body), err
+}
+
+func TestHTTPClientConfig_VerifiesWithCA(t *testing.T) {
+	emptySystemPool(t)
+
+	ca := tlstest.NewCA(t)
+	caFile, _, _ := ca.Write(t, t.TempDir(), "client")
+	p, err := newProviderWithRefresh(Files{CA: caFile}, time.Minute)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	c := httpClient(HTTPClientConfig(p, true))
+
+	tests := []struct {
+		name     string
+		issuer   *tlstest.CA
+		dnsNames []string
+		wantErr  bool
+	}{
+		{name: "same CA and host", issuer: ca, dnsNames: []string{"localhost"}},
+		{name: "another CA", issuer: tlstest.NewCA(t), dnsNames: []string{"localhost"}, wantErr: true},
+		{name: "other host name", issuer: ca, dnsNames: []string{"other.test"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, target := startTLSServer(t, tt.issuer, nil, tt.dnsNames...)
+			_, err := get(t, c, target)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.ErrorAs(t, err, new(*tls.CertificateVerificationError))
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestHTTPClientConfig_ReloadsCA(t *testing.T) {
+	emptySystemPool(t)
+
+	oldCA, newCA := tlstest.NewCA(t), tlstest.NewCA(t)
+	caFile, _, _ := oldCA.Write(t, t.TempDir(), "client")
+	p, err := newProviderWithRefresh(Files{CA: caFile}, 10*time.Millisecond)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	c := httpClient(HTTPClientConfig(p, true))
+
+	_, target := startTLSServer(t, newCA, nil, "localhost")
+	_, err = get(t, c, target)
+	require.Error(t, err)
+
+	newCAFile, _, _ := newCA.Write(t, t.TempDir(), "client")
+	replaceFile(t, caFile, readFile(t, newCAFile))
+
+	require.Eventually(t, func() bool {
+		c.CloseIdleConnections()
+		_, err := get(t, c, target)
+		return err == nil
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestHTTPClientConfig_ClientCert(t *testing.T) {
+	emptySystemPool(t)
+
+	ca := tlstest.NewCA(t)
+	caFile, certFile, keyFile := ca.Write(t, t.TempDir(), "client")
+	p, err := newProviderWithRefresh(Files{CA: caFile, Cert: certFile, Key: keyFile}, time.Minute)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+
+	_, target := startTLSServer(t, ca, ca.Pool(), "localhost")
+	got, err := get(t, httpClient(HTTPClientConfig(p, true)), target)
+	require.NoError(t, err)
+	assert.Equal(t, leafSerial(t, certFile), got)
+}
+
+func TestHTTPClientConfig_NoCA(t *testing.T) {
+	ca := tlstest.NewCA(t)
+	_, certFile, keyFile := ca.Write(t, t.TempDir(), "client")
+	p, err := newProviderWithRefresh(Files{Cert: certFile, Key: keyFile}, time.Minute)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+
+	cfg := HTTPClientConfig(p, false)
+	assert.False(t, cfg.InsecureSkipVerify)
+	assert.Nil(t, cfg.VerifyConnection)
+	assert.Equal(t, uint16(tls.VersionTLS12), cfg.MinVersion)
+
+	// The system pool does not hold the test CA, so the standard check fails.
+	_, target := startTLSServer(t, ca, nil, "localhost")
+	_, err = get(t, httpClient(cfg), target)
+	var verr *tls.CertificateVerificationError
+	require.ErrorAs(t, err, &verr)
+}
+
+func TestHTTPClientConfig_SystemRoots(t *testing.T) {
+	// The server certificate comes from a CA that only the system pool trusts.
+	systemCA := tlstest.NewCA(t)
+	orig := systemCertPool
+	systemCertPool = func() (*x509.CertPool, error) { return systemCA.Pool(), nil }
+	t.Cleanup(func() { systemCertPool = orig })
+
+	providerCA := tlstest.NewCA(t)
+	caFile, _, _ := providerCA.Write(t, t.TempDir(), "client")
+	p, err := newProviderWithRefresh(Files{CA: caFile}, time.Minute)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+
+	_, target := startTLSServer(t, systemCA, nil, "localhost")
+	_, err = get(t, httpClient(HTTPClientConfig(p, true)), target)
+	require.NoError(t, err)
+}
+
+func TestHTTPClientConfig_RefusesIPTarget(t *testing.T) {
+	emptySystemPool(t)
+
+	// The certificate carries the IP address, yet the name cannot be verified.
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "ip test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	require.NoError(t, err)
+	caCert, err := x509.ParseCertificate(caDER)
+	require.NoError(t, err)
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	leafDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "ip test leaf"},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, caCert, &leafKey.PublicKey, caKey)
+	require.NoError(t, err)
+
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600))
+	p, err := newProviderWithRefresh(Files{CA: caFile}, time.Minute)
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	_, err = get(t, httpClient(HTTPClientConfig(p, true)), "https://127.0.0.1:"+mustPort(t, srv.URL))
+	require.ErrorContains(t, err, "server name is required")
+	assert.ErrorAs(t, err, new(*tls.CertificateVerificationError))
+}
+
+func mustPort(t *testing.T, rawURL string) string {
+	t.Helper()
+
+	u, err := url.Parse(rawURL)
+	require.NoError(t, err)
+	return u.Port()
 }
