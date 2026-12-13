@@ -29,6 +29,9 @@ type options struct {
 	tlsRenegotiation   bool
 
 	retry *RetryPolicy
+
+	proxy       *ProxyConfig
+	proxyLoaded ProxyConfig // proxy with its file, loaded by validate
 }
 
 func WithEgressPolicy(p egress.Policy) Option {

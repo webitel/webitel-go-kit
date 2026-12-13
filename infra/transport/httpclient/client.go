@@ -54,12 +54,6 @@ func (c *Client) PostForm(url string, data url.Values) (*http.Response, error) {
 	return resp, redactError(err)
 }
 
-// New returns a client for the destinations chosen by [WithEgressPolicy] or
-// [WithInternalTargets]; New fails without either. Client.Timeout is zero:
-// set a deadline on the request context.
-//
-// With TLS files, New starts a goroutine that rereads them for the rest of
-// the process and never stops it: create a client once, not per request.
 func New(cfg Config, opts ...Option) (*Client, error) {
 	var o options
 	for _, opt := range opts {
@@ -100,10 +94,13 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 		return nil, err
 	}
 
+	if o.proxy != nil {
+		t.Proxy = startProxySettings(o.proxyLoaded, *o.proxy, o.logger, t.CloseIdleConnections).proxyFor
+	}
+
 	return &Client{&http.Client{Transport: chain(t, &o), CheckRedirect: check}}, nil
 }
 
-// validate checks the options against cfg and reads the TLS files once.
 func (o *options) validate(cfg Config) error {
 	switch {
 	case o.egress == nil && !o.internal:
@@ -112,6 +109,8 @@ func (o *options) validate(cfg Config) error {
 		return errors.New("httpclient: WithEgressPolicy and WithInternalTargets cannot be combined")
 	case o.insecureSkipVerify && cfg.TLS.CA != "":
 		return errors.New("httpclient: WithInsecureSkipVerify cannot be combined with TLS.CA")
+	case o.proxy != nil && o.egress != nil:
+		return errors.New("httpclient: WithProxy with WithEgressPolicy is not supported yet")
 	}
 
 	if o.egress != nil {
@@ -124,6 +123,15 @@ func (o *options) validate(cfg Config) error {
 		if err := tlsconfig.Check(tlsconfig.Files{CA: cfg.TLS.CA, Cert: cfg.TLS.Cert, Key: cfg.TLS.Key}); err != nil {
 			return fmt.Errorf("httpclient: %w", err)
 		}
+	}
+
+	if o.proxy != nil {
+		loaded, err := loadProxyConfig(*o.proxy)
+		if err != nil {
+			return err
+		}
+
+		o.proxyLoaded = loaded
 	}
 
 	return nil
