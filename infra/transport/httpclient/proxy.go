@@ -36,17 +36,6 @@ func FromEnvironment() ProxyConfig {
 	return ProxyConfig{HTTPProxy: env.HTTPProxy, HTTPSProxy: env.HTTPSProxy, NoProxy: env.NoProxy}
 }
 
-// WithProxy sends requests through the forward proxy of cfg. With cfg.File,
-// [New] starts a goroutine that rereads the file for the rest of the process.
-//
-// With [WithEgressPolicy], the target a request names to the proxy (the
-// CONNECT target, or the host of an http request line) is resolved and checked
-// by the policy before the request goes to the proxy, except a host in
-// AllowHosts, which is not resolved but still limited by Ports; the proxy then
-// resolves the name itself. Requests that HTTP/2 sends over an open tunnel are
-// not checked again: they go to the destination checked when the tunnel was
-// opened. The proxy address comes from configuration and is dialed without
-// the policy.
 func WithProxy(cfg ProxyConfig) Option {
 	return func(o *options) { o.proxy = &cfg }
 }

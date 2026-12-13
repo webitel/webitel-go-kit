@@ -64,3 +64,22 @@ func ExampleClient() {
 	fmt.Println(err)
 	// Output: Get "http://REDACTED:REDACTED@hooks.example:8080/notify?token=REDACTED": egress: address not allowed: port 8080
 }
+
+func ExampleWithProxy() {
+	proxy := httpclient.FromEnvironment()
+	proxy.File = "/etc/webitel/proxy.yaml" // http_proxy, https_proxy, no_proxy; reread every minute
+
+	client, err := httpclient.New(httpclient.Config{},
+		httpclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+		httpclient.WithProxy(proxy),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	resp, err := client.Get("https://hooks.example/notify")
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = resp.Body.Close()
+}

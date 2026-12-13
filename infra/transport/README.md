@@ -163,6 +163,20 @@ client, err := httpclient.New(httpclient.Config{},
 | `WithRedirects` | 5 |
 | `WithSensitiveHeaders` | none |
 | `WithRetry` | off; a zero `RetryPolicy` retries idempotent methods on 429 and 502–504, 3 attempts |
+| `WithProxy` | none |
+
+### Proxy
+
+```go
+proxy := httpclient.FromEnvironment()
+proxy.File = "/etc/webitel/proxy.yaml" // http_proxy, https_proxy, no_proxy; reread every minute
+
+client, err := httpclient.New(cfg, httpclient.WithEgressPolicy(policy), httpclient.WithProxy(proxy))
+```
+
+With a policy the target is checked before the request goes to the proxy.
+`httpclient.HookDefaultTransport(proxy, log)` sets the same proxy, without the
+policy, on `http.DefaultTransport` for SDKs.
 
 ## Testing services
 
