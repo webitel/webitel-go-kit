@@ -2,8 +2,11 @@ package httpclient
 
 import (
 	"crypto/tls"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -164,6 +167,46 @@ func TestNew_UserAgent(t *testing.T) {
 
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.header, req.Header.Values("User-Agent"))
+		})
+	}
+}
+
+func TestClient_RedactsErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	addr := srv.URL + "/verify?secret=s3cr3t"
+	srv.Close()
+
+	c, err := New(Config{}, WithInternalTargets())
+	require.NoError(t, err)
+
+	tests := []struct {
+		name string
+		call func() (*http.Response, error)
+	}{
+		{"Do", func() (*http.Response, error) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, addr, nil)
+			require.NoError(t, err)
+
+			return c.Do(req)
+		}},
+		{"Get", func() (*http.Response, error) { return c.Get(addr) }},
+		{"Head", func() (*http.Response, error) { return c.Head(addr) }},
+		{"Post", func() (*http.Response, error) { return c.Post(addr, "text/plain", strings.NewReader("x")) }},
+		{"PostForm", func() (*http.Response, error) { return c.PostForm(addr, url.Values{"a": {"b"}}) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := tt.call()
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "s3cr3t")
+			assert.Contains(t, err.Error(), "secret=REDACTED")
+
+			var opErr *net.OpError
+			assert.ErrorAs(t, err, &opErr)
 		})
 	}
 }

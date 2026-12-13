@@ -4,8 +4,10 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/webitel/webitel-go-kit/pkg/logging"
@@ -16,13 +18,49 @@ import (
 
 const Component logging.Component = "github.com/webitel/webitel-go-kit/infra/transport/httpclient"
 
+// Client returns errors with the query values and userinfo of the URL
+// redacted; the embedded [http.Client] returns them as is.
+type Client struct {
+	*http.Client
+}
+
+func (c *Client) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.Client.Do(req)
+
+	return resp, redactError(err)
+}
+
+func (c *Client) Get(url string) (*http.Response, error) {
+	resp, err := c.Client.Get(url)
+
+	return resp, redactError(err)
+}
+
+func (c *Client) Head(url string) (*http.Response, error) {
+	resp, err := c.Client.Head(url)
+
+	return resp, redactError(err)
+}
+
+func (c *Client) Post(url, contentType string, body io.Reader) (*http.Response, error) {
+	resp, err := c.Client.Post(url, contentType, body)
+
+	return resp, redactError(err)
+}
+
+func (c *Client) PostForm(url string, data url.Values) (*http.Response, error) {
+	resp, err := c.Client.PostForm(url, data)
+
+	return resp, redactError(err)
+}
+
 // New returns a client for the destinations chosen by [WithEgressPolicy] or
 // [WithInternalTargets]; New fails without either. Client.Timeout is zero:
 // set a deadline on the request context.
 //
 // With TLS files, New starts a goroutine that rereads them for the rest of
 // the process and never stops it: create a client once, not per request.
-func New(cfg Config, opts ...Option) (*http.Client, error) {
+func New(cfg Config, opts ...Option) (*Client, error) {
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -62,7 +100,7 @@ func New(cfg Config, opts ...Option) (*http.Client, error) {
 		return nil, err
 	}
 
-	return &http.Client{Transport: chain(t, &o), CheckRedirect: check}, nil
+	return &Client{&http.Client{Transport: chain(t, &o), CheckRedirect: check}}, nil
 }
 
 // validate checks the options against cfg and reads the TLS files once.
