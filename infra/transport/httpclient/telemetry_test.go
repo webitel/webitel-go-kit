@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
 	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 )
@@ -126,6 +127,42 @@ func TestTelemetryNoMetrics(t *testing.T) {
 				}
 			}
 			assert.Equal(t, tt.want, found)
+		})
+	}
+}
+
+func TestTelemetryRedactsURL(t *testing.T) {
+	tests := []struct {
+		name string
+		opt  Option
+	}{
+		{"tenant", WithEgressPolicy(localPolicy())},
+		{"internal", WithInternalTargets()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := tracetest.NewSpanRecorder()
+			setGlobals(t, sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)), sdkmetric.NewMeterProvider())
+
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			defer srv.Close()
+
+			c, err := New(Config{}, tt.opt)
+			require.NoError(t, err)
+			resp, err := c.Get(srv.URL + "/verify?secret=s3cr3t&response=abc")
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			spans := rec.Ended()
+			require.Len(t, spans, 1)
+
+			var full []string
+			for _, kv := range spans[0].Attributes() {
+				if kv.Key == semconv.URLFullKey {
+					full = append(full, kv.Value.AsString())
+				}
+			}
+			assert.Equal(t, []string{srv.URL + "/verify?secret=REDACTED&response=REDACTED"}, full)
 		})
 	}
 }

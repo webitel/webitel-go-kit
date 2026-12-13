@@ -12,7 +12,7 @@ import (
 
 // traced records spans and metrics; tenant targets get spans only, so they see no trace context and add no metric labels.
 func traced(next http.RoundTripper, o *options) http.RoundTripper {
-	next = &resendTripper{next: next}
+	next = &spanTripper{next: next}
 
 	if o.egress == nil {
 		return &tracedTripper{RoundTripper: otelhttp.NewTransport(next), next: next}
@@ -35,22 +35,25 @@ type tracedTripper struct {
 
 func (t *tracedTripper) CloseIdleConnections() { closeIdle(t.next) }
 
-// resendTripper sets http.request.resend_count on the span of the request:
-// the redirects that led to it plus the number of its retry.
-type resendTripper struct {
+type spanTripper struct {
 	next http.RoundTripper
 }
 
-func (r *resendTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+func (r *spanTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	span := trace.SpanFromContext(req.Context())
+	if span.IsRecording() {
+		span.SetAttributes(semconv.URLFull(redactURL(req.URL)))
+	}
+
 	n, _ := req.Context().Value(attemptKey{}).(int)
 	for prev := req; prev != nil && prev.Response != nil; prev = prev.Response.Request {
 		n++
 	}
 	if n > 0 {
-		trace.SpanFromContext(req.Context()).SetAttributes(semconv.HTTPRequestResendCount(n))
+		span.SetAttributes(semconv.HTTPRequestResendCount(n))
 	}
 
 	return r.next.RoundTrip(req)
 }
 
-func (r *resendTripper) CloseIdleConnections() { closeIdle(r.next) }
+func (r *spanTripper) CloseIdleConnections() { closeIdle(r.next) }
