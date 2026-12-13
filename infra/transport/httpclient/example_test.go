@@ -1,0 +1,52 @@
+package httpclient_test
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/webitel/webitel-go-kit/infra/transport/egress"
+	"github.com/webitel/webitel-go-kit/infra/transport/httpclient"
+)
+
+func ExampleNew() {
+	client, err := httpclient.New(httpclient.Config{},
+		httpclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		"https://hooks.example/notify", strings.NewReader(`{"event":"created"}`))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	resp, err := client.Do(req)
+	if errors.Is(err, egress.ErrDenied) {
+		log.Print("webhook target is not allowed")
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = resp.Body.Close()
+}
+
+func ExampleNew_internalTargets() {
+	client, err := httpclient.New(httpclient.Config{
+		TLS: httpclient.TLS{CA: "/certs/ca.pem", Cert: "/certs/tls.crt", Key: "/certs/tls.key"},
+	}, httpclient.WithInternalTargets())
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	resp, err := client.Get("https://storage.internal/healthz")
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = resp.Body.Close()
+}
