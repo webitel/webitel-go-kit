@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -57,6 +58,10 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 	}
 
 	if o.egress != nil {
+		if err := o.egress.Validate(); err != nil {
+			return nil, fmt.Errorf("grpcclient: %w", err)
+		}
+
 		var err error
 		if target, err = egressTarget(target); err != nil {
 			return nil, err
@@ -135,7 +140,7 @@ func Dial(target string, cfg Config, opts ...Option) (*grpc.ClientConn, error) {
 
 	dialOpts = append(dialOpts, o.dialOptions...)
 	if o.egress != nil {
-		d := net.Dialer{ControlContext: o.egress.Control}
+		d := &egress.Dialer{Policy: *o.egress}
 
 		dialOpts = append(dialOpts,
 			grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
@@ -217,7 +222,8 @@ func targetScheme(target string) string {
 	return u.Scheme
 }
 
-// egressTarget refuses other schemes and a dns authority: their resolvers would
+// egressTarget returns target as passthrough:/// so the egress dialer resolves
+// the host. It refuses other schemes and a dns authority: their resolvers would
 // connect past the policy.
 func egressTarget(target string) (string, error) {
 	if u, err := url.Parse(target); err == nil && (u.Scheme == "dns" || u.Scheme == "passthrough") {
@@ -225,13 +231,20 @@ func egressTarget(target string) (string, error) {
 			return "", fmt.Errorf("grpcclient: %w: target %q has an authority", egress.ErrDenied, target)
 		}
 
-		return target, nil
+		endpoint := u.Opaque
+		if endpoint == "" {
+			endpoint = strings.TrimPrefix(u.Path, "/")
+		}
+
+		if !hostPort(endpoint) {
+			return "", fmt.Errorf("grpcclient: %w: target %q", egress.ErrDenied, target)
+		}
+
+		return "passthrough:///" + endpoint, nil
 	}
 
-	if _, port, err := net.SplitHostPort(target); err == nil {
-		if _, err := strconv.ParseUint(port, 10, 16); err == nil {
-			return "dns:///" + target, nil
-		}
+	if hostPort(target) {
+		return "passthrough:///" + target, nil
 	}
 
 	return "", fmt.Errorf("grpcclient: %w: target %q", egress.ErrDenied, target)
@@ -394,4 +407,15 @@ func serviceConfig(p RetryPolicy) (string, error) {
 
 func seconds(d time.Duration) string {
 	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + "s"
+}
+
+func hostPort(s string) bool {
+	_, port, err := net.SplitHostPort(s)
+	if err != nil {
+		return false
+	}
+
+	_, err = strconv.ParseUint(port, 10, 16)
+
+	return err == nil
 }

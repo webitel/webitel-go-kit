@@ -124,6 +124,13 @@ conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
 )
 ```
 
+`Allow` keeps addresses, prefixes and host names reachable; a host name is
+trusted with whatever it resolves to:
+
+```go
+egress.Policy{Allow: []string{"10.20.0.0/16", "crm.corp.example", ".hooks.example"}}
+```
+
 In an HTTP client, put `Policy.Control` into the dialer and leave `Proxy` nil:
 
 ```go

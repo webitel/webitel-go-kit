@@ -966,18 +966,60 @@ func TestDial_AttemptSpanInstance(t *testing.T) {
 	assert.True(t, found, "attempt span")
 }
 
+func TestDial_EgressAllowName(t *testing.T) {
+	tests := []struct {
+		name    string
+		policy  egress.Policy
+		wantErr bool
+	}{
+		{name: "host allowed", policy: egress.Policy{Allow: []string{"localhost"}}},
+		{name: "host not allowed", policy: egress.Policy{}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &testService{}
+			_, port, err := net.SplitHostPort(startServer(t, svc))
+			require.NoError(t, err)
+
+			c := dialTest(t, "localhost:"+port, Config{}, WithEgressPolicy(tt.policy))
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			_, err = c.EmptyCall(ctx, &testgrpc.Empty{})
+			if tt.wantErr {
+				require.ErrorIs(t, err, egress.ErrDenied)
+				assert.Equal(t, codes.Unavailable, errors.Code(err))
+				assert.Zero(t, svc.attempts.Load())
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, svc.attempts.Load())
+		})
+	}
+}
+
+func TestDial_EgressInvalidPolicy(t *testing.T) {
+	_, err := Dial("passthrough:///127.0.0.1:1", Config{}, WithEgressPolicy(egress.Policy{Allow: []string{"*.x"}}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "grpcclient:")
+	assert.Contains(t, err.Error(), "Policy.Allow")
+}
+
 func TestEgressTarget(t *testing.T) {
 	tests := []struct {
 		name   string
 		target string
 		want   string
 	}{
-		{name: "dns", target: "dns:///hooks.example:443", want: "dns:///hooks.example:443"},
-		{name: "dns upper case", target: "DNS:///hooks.example:443", want: "DNS:///hooks.example:443"},
-		{name: "dns opaque", target: "dns:hooks.example:443", want: "dns:hooks.example:443"},
+		{name: "dns", target: "dns:///hooks.example:443", want: "passthrough:///hooks.example:443"},
+		{name: "dns upper case", target: "DNS:///hooks.example:443", want: "passthrough:///hooks.example:443"},
+		{name: "dns opaque", target: "dns:hooks.example:443", want: "passthrough:///hooks.example:443"},
 		{name: "passthrough", target: "passthrough:///10.0.0.1:443", want: "passthrough:///10.0.0.1:443"},
-		{name: "host and port", target: "hooks.example:443", want: "dns:///hooks.example:443"},
-		{name: "ipv6 and port", target: "[2001:db8::1]:443", want: "dns:///[2001:db8::1]:443"},
+		{name: "host and port", target: "hooks.example:443", want: "passthrough:///hooks.example:443"},
+		{name: "ipv6 and port", target: "[2001:db8::1]:443", want: "passthrough:///[2001:db8::1]:443"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -994,6 +1036,10 @@ func TestDial_EgressTarget(t *testing.T) {
 		target string
 	}{
 		{name: "dns with authority", target: "dns://10.0.0.5:9999/hooks.example:443"},
+		{name: "dns without port", target: "dns:///hooks.example"},
+		{name: "passthrough without port", target: "passthrough:///hooks.example"},
+		{name: "passthrough named port", target: "passthrough:///hooks.example:https"},
+		{name: "dns named port", target: "dns:///hooks.example:https"},
 		{name: "passthrough with authority", target: "passthrough://x/10.0.0.1:443"},
 		{name: "unix", target: "unix:///run/svc.sock"},
 		{name: "unix relative", target: "unix:svc.sock"},
