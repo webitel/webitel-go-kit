@@ -44,7 +44,12 @@ func New(cfg Config, opts ...Option) (*http.Client, error) {
 		return nil, err
 	}
 
-	return &http.Client{Transport: chain(t, &o)}, nil
+	check, err := o.checkRedirect()
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Client{Transport: chain(t, &o), CheckRedirect: check}, nil
 }
 
 func newTransport(cfg Config, o *options) (*http.Transport, error) {

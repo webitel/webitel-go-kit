@@ -55,7 +55,6 @@ func WithMaxResponseBytes(n int64) Option {
 	}
 }
 
-// WithRedirects sets how many redirects to follow; zero follows none.
 func WithRedirects(n int) Option {
 	return func(o *options) {
 		o.redirects = n
