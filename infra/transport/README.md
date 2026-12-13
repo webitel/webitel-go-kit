@@ -160,6 +160,7 @@ client, err := httpclient.New(httpclient.Config{},
 | `WithMaxResponseBytes` | 32 MiB with a policy, none otherwise |
 | `WithRedirects` | 5 |
 | `WithSensitiveHeaders` | none |
+| `WithRetry` | off; a zero `RetryPolicy` retries idempotent methods on 429 and 502–504, 3 attempts |
 
 ## Testing services
 
