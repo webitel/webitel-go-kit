@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"math"
 	"net"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -707,7 +706,7 @@ func TestDial_Egress(t *testing.T) {
 }
 
 func TestDial_EgressAllowed(t *testing.T) {
-	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+	allow := egress.Policy{Allow: []string{"127.0.0.0/8"}}
 
 	attempts, served, err := egressCall(t, []Option{WithEgressPolicy(allow)})
 	require.NoError(t, err)
@@ -726,7 +725,7 @@ func TestDial_EgressPropagation(t *testing.T) {
 	bag, err := baggage.New(member)
 	require.NoError(t, err)
 
-	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+	allow := egress.Policy{Allow: []string{"127.0.0.0/8"}}
 
 	tests := []struct {
 		name string
@@ -890,7 +889,7 @@ func TestDial_EgressPolicyDisablesMetrics(t *testing.T) {
 	const callDuration = "grpc.client.call.duration"
 
 	addr := startServer(t, &testService{})
-	allow := egress.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+	allow := egress.Policy{Allow: []string{"127.0.0.0/8"}}
 
 	tests := []struct {
 		name     string
