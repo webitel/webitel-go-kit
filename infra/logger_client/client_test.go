@@ -10,43 +10,41 @@ var noopPub = &FprintfPublisher{}
 
 type FprintfPublisher struct{}
 
-func (f *FprintfPublisher) Publish(_ context.Context, routingKey string, body []byte, _ map[string]any) error {
-	fmt.Printf("publish routing key: %s, body: %s\n", routingKey, body)
+func (f *FprintfPublisher) Publish(_ context.Context, exchange string, routingKey string, body []byte) error {
+	fmt.Printf("publish exchange: %s routing key: %s, body: %s\n", exchange, routingKey, body)
 	return nil
 }
 
 func TestNewLoggerClient(t *testing.T) {
-	type args struct {
-		opts []LoggerOpts
-	}
 	tests := []struct {
 		name    string
-		args    args
-		want    *Logger
+		pub     Publisher
+		opts    []LoggerOpts
 		wantErr bool
 	}{
 		{
-			name: "successful creation",
-			args: args{
-				opts: []LoggerOpts{
-					WithPublisher(noopPub),
-				},
-			},
-			want:    nil,
+			name:    "successful creation with publisher arg",
+			pub:     noopPub,
 			wantErr: false,
 		},
 		{
-			name: "failed creation",
-			args: args{
-				opts: nil,
+			name: "successful creation with WithPublisher",
+			pub:  nil,
+			opts: []LoggerOpts{
+				WithPublisher(noopPub),
 			},
-			want:    nil,
+			wantErr: false,
+		},
+		{
+			name:    "failed creation",
+			pub:     nil,
+			opts:    nil,
 			wantErr: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := New(tt.args.opts...)
+			_, err := New(tt.pub, tt.opts...)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("New() error = %v, wantErr %v", err, tt.wantErr)
 				return

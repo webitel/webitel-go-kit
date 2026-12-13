@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"github.com/google/uuid"
 )
 
@@ -20,7 +21,13 @@ const (
 	DeleteAction Action = "delete"
 	ReadAction   Action = "read"
 
-	ExhchangeName = "logger"
+	// ExchangeName is the RabbitMQ exchange used for audit log messages.
+	ExchangeName = "logger"
+
+	// ExhchangeName is a misspelling of [ExchangeName].
+	//
+	// Deprecated: use ExchangeName.
+	ExhchangeName = ExchangeName
 )
 
 type Logger struct {
@@ -32,10 +39,12 @@ type ObjectedLogger struct {
 }
 type LoggerOpts func(*Logger) error
 
+// Publisher publishes audit payloads to a message broker.
 type Publisher interface {
 	Publish(ctx context.Context, exchange string, routingKey string, body []byte) error
 }
 
+// WithPublisher sets the publisher used to send audit messages.
 func WithPublisher(publisher Publisher) LoggerOpts {
 	return func(client *Logger) error {
 		if publisher == nil {
@@ -46,14 +55,14 @@ func WithPublisher(publisher Publisher) LoggerOpts {
 	}
 }
 
+// New constructs a Logger. Pass a non-nil publisher, and/or set one with
+// WithPublisher (which overrides pub when both are provided).
 func New(pub Publisher, opts ...LoggerOpts) (*Logger, error) {
-	var err error
 	logger := &Logger{
 		publisher: pub,
 	}
 	for _, opt := range opts {
-		err = opt(logger)
-		if err != nil {
+		if err := opt(logger); err != nil {
 			return nil, err
 		}
 	}
@@ -63,6 +72,7 @@ func New(pub Publisher, opts ...LoggerOpts) (*Logger, error) {
 	return logger, nil
 }
 
+// GetObjectedLogger returns a logger bound to a single object class.
 func (l *Logger) GetObjectedLogger(object string) (*ObjectedLogger, error) {
 	if object == "" {
 		return nil, errors.New("object required")
@@ -73,6 +83,7 @@ func (l *Logger) GetObjectedLogger(object string) (*ObjectedLogger, error) {
 	}, nil
 }
 
+// SendContext validates and publishes an audit message for the given object.
 func (l *Logger) SendContext(ctx context.Context, domainId int64, object string, message *Message) (operationId string, err error) {
 	if object == "" {
 		return "", errors.New("no object")
@@ -92,13 +103,14 @@ func (l *Logger) SendContext(ctx context.Context, domainId int64, object string,
 	if err != nil {
 		return operationId, err
 	}
-	err = l.publisher.Publish(ctx, ExhchangeName, formatKey(domainId, object), body)
+	err = l.publisher.Publish(ctx, ExchangeName, formatKey(domainId, object), body)
 	if err != nil {
 		return operationId, err
 	}
 	return operationId, nil
 }
 
+// SendContext publishes an audit message using the bound object class.
 func (l *ObjectedLogger) SendContext(ctx context.Context, domainId int64, message *Message) (operationId string, err error) {
 	if l == nil {
 		return "", errors.New("logger is nil")
@@ -110,6 +122,7 @@ func (l *ObjectedLogger) SendContext(ctx context.Context, domainId int64, messag
 	return l.parent.SendContext(ctx, domainId, l.objClass, message)
 }
 
+// GetObjClass returns the object class bound to this logger.
 func (l *ObjectedLogger) GetObjClass() string {
 	return l.objClass
 }
@@ -120,6 +133,8 @@ func formatKey(domainId int64, objClass string) string {
 	return fmt.Sprintf("logger.%d.%s", domainId, objClass)
 }
 
+// ValidateMessage checks required audit fields and action-specific rules.
+// ReadAction is not a valid publish action.
 func ValidateMessage(message *Message) error {
 	var errs []error
 	if message == nil {
