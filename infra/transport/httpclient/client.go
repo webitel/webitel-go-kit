@@ -82,11 +82,7 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 		o.retry = &p
 	}
 
-	if o.logger == nil {
-		o.logger = logging.New(logging.WithComponent(Component))
-	} else {
-		o.logger = o.logger.WithComponent(Component)
-	}
+	o.logger = componentLogger(o.logger)
 
 	// newTransport starts the TLS file provider, so it runs after every check.
 	t, d, err := newTransport(cfg, &o)
@@ -106,6 +102,14 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	}
 
 	return &Client{&http.Client{Transport: chain(rt, &o), CheckRedirect: check}}, nil
+}
+
+func componentLogger(l *logging.Logger) *logging.Logger {
+	if l == nil {
+		return logging.New(logging.WithComponent(Component))
+	}
+
+	return l.WithComponent(Component)
 }
 
 func (o *options) validate(cfg Config) error {
