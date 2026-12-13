@@ -118,6 +118,10 @@ func chain(t *http.Transport, o *options) http.RoundTripper {
 		rt = &userAgentTripper{next: rt, ua: o.userAgent}
 	}
 
+	if n := o.responseLimit(); n > 0 {
+		rt = &limitTripper{next: rt, n: n}
+	}
+
 	return rt
 }
 
@@ -134,3 +138,5 @@ func (u *userAgentTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 
 	return u.next.RoundTrip(req)
 }
+
+func (u *userAgentTripper) CloseIdleConnections() { closeIdle(u.next) }
