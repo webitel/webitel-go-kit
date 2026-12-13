@@ -33,14 +33,7 @@ func New(cfg Config, opts ...Option) (*http.Client, error) {
 		return nil, err
 	}
 
-	if o.logger == nil {
-		o.logger = logging.New(logging.WithComponent(Component))
-	} else {
-		o.logger = o.logger.WithComponent(Component)
-	}
-
-	t, err := newTransport(cfg, &o)
-	if err != nil {
+	if err := o.validate(cfg); err != nil {
 		return nil, err
 	}
 
@@ -49,19 +42,56 @@ func New(cfg Config, opts ...Option) (*http.Client, error) {
 		return nil, err
 	}
 
+	if o.retry != nil {
+		p, err := o.retry.withDefaults()
+		if err != nil {
+			return nil, err
+		}
+		o.retry = &p
+	}
+
+	if o.logger == nil {
+		o.logger = logging.New(logging.WithComponent(Component))
+	} else {
+		o.logger = o.logger.WithComponent(Component)
+	}
+
+	// newTransport starts the TLS file provider, so it runs after every check.
+	t, err := newTransport(cfg, &o)
+	if err != nil {
+		return nil, err
+	}
+
 	return &http.Client{Transport: chain(t, &o), CheckRedirect: check}, nil
 }
 
-func newTransport(cfg Config, o *options) (*http.Transport, error) {
+// validate checks the options against cfg and reads the TLS files once.
+func (o *options) validate(cfg Config) error {
 	switch {
 	case o.egress == nil && !o.internal:
-		return nil, errors.New("httpclient: choose WithEgressPolicy or WithInternalTargets")
+		return errors.New("httpclient: choose WithEgressPolicy or WithInternalTargets")
 	case o.egress != nil && o.internal:
-		return nil, errors.New("httpclient: WithEgressPolicy and WithInternalTargets cannot be combined")
+		return errors.New("httpclient: WithEgressPolicy and WithInternalTargets cannot be combined")
 	case o.insecureSkipVerify && cfg.TLS.CA != "":
-		return nil, errors.New("httpclient: WithInsecureSkipVerify cannot be combined with TLS.CA")
+		return errors.New("httpclient: WithInsecureSkipVerify cannot be combined with TLS.CA")
 	}
 
+	if o.egress != nil {
+		if err := o.egress.Validate(); err != nil {
+			return fmt.Errorf("httpclient: %w", err)
+		}
+	}
+
+	if cfg.TLS.enabled() {
+		if err := tlsconfig.Check(tlsconfig.Files{CA: cfg.TLS.CA, Cert: cfg.TLS.Cert, Key: cfg.TLS.Key}); err != nil {
+			return fmt.Errorf("httpclient: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func newTransport(cfg Config, o *options) (*http.Transport, error) {
 	dialer := net.Dialer{Timeout: cfg.DialTimeout, KeepAlive: 30 * time.Second}
 
 	t := &http.Transport{
@@ -76,9 +106,6 @@ func newTransport(cfg Config, o *options) (*http.Transport, error) {
 	}
 
 	if o.egress != nil {
-		if err := o.egress.Validate(); err != nil {
-			return nil, fmt.Errorf("httpclient: %w", err)
-		}
 		t.DialContext = (&egress.Dialer{Policy: *o.egress, Dialer: dialer}).DialContext
 	}
 
@@ -102,12 +129,7 @@ func tlsConfig(c TLS) (*tls.Config, error) {
 		return &tls.Config{MinVersion: tls.VersionTLS12}, nil
 	}
 
-	files := tlsconfig.Files{CA: c.CA, Cert: c.Cert, Key: c.Key}
-	if err := tlsconfig.Check(files); err != nil {
-		return nil, fmt.Errorf("httpclient: %w", err)
-	}
-
-	p, err := tlsconfig.NewProvider(files)
+	p, err := tlsconfig.NewProvider(tlsconfig.Files{CA: c.CA, Cert: c.Cert, Key: c.Key})
 	if err != nil {
 		return nil, fmt.Errorf("httpclient: %w", err)
 	}
@@ -127,7 +149,13 @@ func chain(t *http.Transport, o *options) http.RoundTripper {
 		rt = &limitTripper{next: rt, n: n}
 	}
 
-	return traced(rt, o)
+	rt = traced(rt, o)
+
+	if o.retry != nil {
+		rt = &retryTripper{next: rt, p: *o.retry}
+	}
+
+	return rt
 }
 
 type userAgentTripper struct {

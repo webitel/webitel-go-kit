@@ -13,6 +13,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/webitel/webitel-go-kit/infra/transport/egress"
+	"github.com/webitel/webitel-go-kit/infra/transport/internal/tlstest"
 )
 
 func TestMain(m *testing.M) {
@@ -43,6 +44,30 @@ func TestNew_Errors(t *testing.T) {
 			assert.Nil(t, c)
 			assert.Contains(t, err.Error(), tt.want)
 			assert.Contains(t, err.Error(), "httpclient: ")
+		})
+	}
+}
+
+func TestNew_ErrorsWithTLSFiles(t *testing.T) {
+	caFile, certFile, keyFile := tlstest.NewCA(t).Write(t, t.TempDir(), "localhost")
+	cfg := Config{TLS: TLS{CA: caFile, Cert: certFile, Key: keyFile}}
+
+	tests := []struct {
+		name string
+		opts []Option
+		want string
+	}{
+		{"negative redirects", []Option{WithInternalTargets(), WithRedirects(-1)}, "WithRedirects"},
+		{"invalid retry policy", []Option{WithInternalTargets(), WithRetry(RetryPolicy{MaxAttempts: -1})}, "MaxAttempts"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+			c, err := New(cfg, tt.opts...)
+			require.Error(t, err)
+			assert.Nil(t, c)
+			assert.Contains(t, err.Error(), tt.want)
 		})
 	}
 }

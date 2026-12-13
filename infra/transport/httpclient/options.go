@@ -27,6 +27,8 @@ type options struct {
 
 	insecureSkipVerify bool
 	tlsRenegotiation   bool
+
+	retry *RetryPolicy
 }
 
 func WithEgressPolicy(p egress.Policy) Option {

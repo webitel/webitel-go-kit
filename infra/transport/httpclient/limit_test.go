@@ -154,7 +154,7 @@ func TestCloseIdleConnections(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	c, err := New(Config{}, WithInternalTargets(), WithUserAgent("test"), WithMaxResponseBytes(1<<20))
+	c, err := New(Config{}, WithInternalTargets(), WithUserAgent("test"), WithMaxResponseBytes(1<<20), WithRetry(RetryPolicy{}))
 	require.NoError(t, err)
 
 	resp, err := c.Get(srv.URL)
