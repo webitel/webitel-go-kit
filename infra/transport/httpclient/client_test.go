@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"crypto/tls"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -214,6 +215,53 @@ func TestNew_Proxy(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NotNil(t, got.Load())
 	assert.Equal(t, "http://target.test/path", *got.Load())
+}
+
+func TestNew_ProxyFileClosesIdleConnections(t *testing.T) {
+	setProxyRefresh(t, 10*time.Millisecond)
+
+	// Registered first, so it runs after the other cleanups.
+	ignore := goleak.IgnoreCurrent()
+	t.Cleanup(func() { goleak.VerifyNone(t, ignore) })
+
+	var opened, closed atomic.Int32
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	proxy.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		switch s {
+		case http.StateNew:
+			opened.Add(1)
+		case http.StateClosed:
+			closed.Add(1)
+		}
+	}
+	proxy.Start()
+	t.Cleanup(proxy.Close)
+
+	file := filepath.Join(t.TempDir(), "proxy.yaml")
+	writeProxyFile(t, file, "http_proxy: "+proxy.URL+"\n")
+
+	c, stop, err := newClient(Config{}, WithInternalTargets(), WithLogger(testLogger(nil)), WithProxy(ProxyConfig{File: file}))
+	require.NoError(t, err)
+	t.Cleanup(stop)
+
+	get := func() {
+		t.Helper()
+
+		resp, err := c.Get("http://target.test/")
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+
+	get()
+	get()
+	require.Equal(t, int32(1), opened.Load(), "the second request reuses the idle connection")
+
+	writeProxyFile(t, file, "http_proxy: "+proxy.URL+"\nno_proxy: other.test\n")
+	require.Eventually(t, func() bool { return closed.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	get()
+	assert.Equal(t, int32(2), opened.Load())
 }
 
 func TestClient_RedactsErrors(t *testing.T) {

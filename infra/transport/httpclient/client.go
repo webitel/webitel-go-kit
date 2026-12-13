@@ -55,6 +55,12 @@ func (c *Client) PostForm(url string, data url.Values) (*http.Response, error) {
 }
 
 func New(cfg Config, opts ...Option) (*Client, error) {
+	c, _, err := newClient(cfg, opts...)
+
+	return c, err
+}
+
+func newClient(cfg Config, opts ...Option) (*Client, func(), error) {
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -62,22 +68,22 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 
 	cfg, err := cfg.withDefaults()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := o.validate(cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	check, err := o.checkRedirect()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if o.retry != nil {
 		p, err := o.retry.withDefaults()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		o.retry = &p
 	}
@@ -87,21 +93,23 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	// newTransport starts the TLS file provider, so it runs after every check.
 	t, d, err := newTransport(cfg, &o)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var rt http.RoundTripper = t
 
+	stop := func() {}
 	if o.proxy != nil {
-		proxy := startProxySettings(o.proxyLoaded, *o.proxy, o.logger, t.CloseIdleConnections).proxyFor
+		s := startProxySettings(o.proxyLoaded, *o.proxy, o.logger, t.CloseIdleConnections)
+		stop = s.stop
 		if d != nil {
-			rt = routeThroughProxy(t, d, proxy)
+			rt = routeThroughProxy(t, d, s.proxyFor)
 		} else {
-			t.Proxy = proxy
+			t.Proxy = s.proxyFor
 		}
 	}
 
-	return &Client{&http.Client{Transport: chain(rt, &o), CheckRedirect: check}}, nil
+	return &Client{&http.Client{Transport: chain(rt, &o), CheckRedirect: check}}, stop, nil
 }
 
 func componentLogger(l *logging.Logger) *logging.Logger {
