@@ -127,7 +127,7 @@ func chain(t *http.Transport, o *options) http.RoundTripper {
 		rt = &limitTripper{next: rt, n: n}
 	}
 
-	return rt
+	return traced(rt, o)
 }
 
 type userAgentTripper struct {
