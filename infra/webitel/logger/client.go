@@ -137,7 +137,7 @@ func ValidateMessage(message *Message) error {
 		if message.Records == nil {
 			errs = append(errs, errors.New("records required"))
 		}
-	case DeleteAction.String():
+	case DeleteAction.String(), ReadAction.String():
 	default:
 		return errors.New("logger: invalid action")
 	}
