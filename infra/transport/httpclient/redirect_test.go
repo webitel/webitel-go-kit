@@ -46,8 +46,7 @@ func TestRedirectDenied(t *testing.T) {
 	t.Cleanup(a.Close)
 
 	c, err := New(Config{}, WithEgressPolicy(egress.Policy{
-		Allow: []string{"127.0.0.1/32"},
-		Ports: []uint16{serverPort(t, a)},
+		Allow: []string{"127.0.0.1:" + strconv.Itoa(int(serverPort(t, a)))},
 	}))
 	require.NoError(t, err)
 

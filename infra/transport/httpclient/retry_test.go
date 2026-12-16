@@ -265,7 +265,8 @@ func countingClient(t *testing.T, opts ...Option) (*http.Client, *atomic.Int32) 
 		require.NoError(t, err)
 		o.retry = &p
 	}
-	tr, err := newTransport(cfg, &o)
+
+	tr, _, err := newTransport(cfg, &o)
 	require.NoError(t, err)
 
 	var dials atomic.Int32

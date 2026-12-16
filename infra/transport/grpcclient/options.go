@@ -105,7 +105,6 @@ func WithStreamInterceptors(i ...grpc.StreamClientInterceptor) Option {
 // WithEgressPolicy applies also over a dialer set with [WithDialOptions].
 func WithEgressPolicy(p egress.Policy) Option {
 	p.Allow = slices.Clone(p.Allow)
-	p.Ports = slices.Clone(p.Ports)
 
 	return func(o *options) { o.egress = &p }
 }

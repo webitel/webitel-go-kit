@@ -41,7 +41,6 @@ on:
           - infra/discovery/fx
           - infra/health
           - infra/health/fx
-          - infra/httpproxy
           - infra/otel
           - infra/pgw
           - infra/pgw/fx

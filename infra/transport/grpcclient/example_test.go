@@ -38,7 +38,7 @@ func ExampleDial() {
 
 func ExampleDial_egress() {
 	conn, err := grpcclient.Dial("hooks.example.com:443", grpcclient.Config{},
-		grpcclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+		grpcclient.WithEgressPolicy(egress.Policy{}),
 	)
 	if err != nil {
 		fmt.Println(err)

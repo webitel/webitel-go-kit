@@ -54,13 +54,13 @@ func (c *Client) PostForm(url string, data url.Values) (*http.Response, error) {
 	return resp, redactError(err)
 }
 
-// New returns a client for the destinations chosen by [WithEgressPolicy] or
-// [WithInternalTargets]; New fails without either. Client.Timeout is zero:
-// set a deadline on the request context.
-//
-// With TLS files, New starts a goroutine that rereads them for the rest of
-// the process and never stops it: create a client once, not per request.
 func New(cfg Config, opts ...Option) (*Client, error) {
+	c, _, err := newClient(cfg, opts...)
+
+	return c, err
+}
+
+func newClient(cfg Config, opts ...Option) (*Client, func(), error) {
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -68,42 +68,60 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 
 	cfg, err := cfg.withDefaults()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := o.validate(cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	check, err := o.checkRedirect()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if o.retry != nil {
 		p, err := o.retry.withDefaults()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		o.retry = &p
 	}
 
-	if o.logger == nil {
-		o.logger = logging.New(logging.WithComponent(Component))
-	} else {
-		o.logger = o.logger.WithComponent(Component)
-	}
+	o.logger = componentLogger(o.logger)
 
 	// newTransport starts the TLS file provider, so it runs after every check.
-	t, err := newTransport(cfg, &o)
+	t, d, err := newTransport(cfg, &o)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return &Client{&http.Client{Transport: chain(t, &o), CheckRedirect: check}}, nil
+	var rt http.RoundTripper = t
+
+	stop := func() {}
+
+	if o.proxy != nil {
+		s := startProxySettings(o.proxyLoaded, *o.proxy, o.logger, t.CloseIdleConnections)
+
+		stop = s.stop
+		if d != nil {
+			rt = routeThroughProxy(t, d, s.proxyFor)
+		} else {
+			t.Proxy = s.proxyFor
+		}
+	}
+
+	return &Client{&http.Client{Transport: chain(rt, &o), CheckRedirect: check}}, stop, nil
 }
 
-// validate checks the options against cfg and reads the TLS files once.
+func componentLogger(l *logging.Logger) *logging.Logger {
+	if l == nil {
+		return logging.New(logging.WithComponent(Component))
+	}
+
+	return l.WithComponent(Component)
+}
+
 func (o *options) validate(cfg Config) error {
 	switch {
 	case o.egress == nil && !o.internal:
@@ -126,10 +144,19 @@ func (o *options) validate(cfg Config) error {
 		}
 	}
 
+	if o.proxy != nil {
+		loaded, err := loadProxyConfig(*o.proxy)
+		if err != nil {
+			return err
+		}
+
+		o.proxyLoaded = loaded
+	}
+
 	return nil
 }
 
-func newTransport(cfg Config, o *options) (*http.Transport, error) {
+func newTransport(cfg Config, o *options) (*http.Transport, *egress.Dialer, error) {
 	dialer := net.Dialer{Timeout: cfg.DialTimeout, KeepAlive: 30 * time.Second}
 
 	t := &http.Transport{
@@ -143,13 +170,15 @@ func newTransport(cfg Config, o *options) (*http.Transport, error) {
 		ExpectContinueTimeout: time.Second,
 	}
 
+	var d *egress.Dialer
 	if o.egress != nil {
-		t.DialContext = (&egress.Dialer{Policy: *o.egress, Dialer: dialer}).DialContext
+		d = &egress.Dialer{Policy: *o.egress, Dialer: dialer, Resolver: o.resolver}
+		t.DialContext = d.DialContext
 	}
 
 	tlsCfg, err := tlsConfig(cfg.TLS)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if o.insecureSkipVerify {
 		tlsCfg.InsecureSkipVerify = true
@@ -159,7 +188,7 @@ func newTransport(cfg Config, o *options) (*http.Transport, error) {
 	}
 	t.TLSClientConfig = tlsCfg
 
-	return t, nil
+	return t, d, nil
 }
 
 func tlsConfig(c TLS) (*tls.Config, error) {
@@ -175,10 +204,7 @@ func tlsConfig(c TLS) (*tls.Config, error) {
 	return tlsconfig.HTTPClientConfig(p, c.CA != ""), nil
 }
 
-// chain wraps t in the layers selected by o, innermost first.
-func chain(t *http.Transport, o *options) http.RoundTripper {
-	var rt http.RoundTripper = t
-
+func chain(rt http.RoundTripper, o *options) http.RoundTripper {
 	if o.userAgent != "" {
 		rt = &userAgentTripper{next: rt, ua: o.userAgent}
 	}

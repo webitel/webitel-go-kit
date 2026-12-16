@@ -1,144 +1,18 @@
 package egress
 
 import (
-	"context"
-	"encoding/binary"
 	"errors"
 	"net"
 	"net/netip"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/webitel/webitel-go-kit/infra/transport/internal/dnstest"
 )
-
-const (
-	dnsTypeA    = 1
-	dnsTypeAAAA = 28
-	dnsNXDomain = 3
-)
-
-// fakeDNS answers A and AAAA queries from a table. A name missing from the
-// table gets NXDOMAIN; a name with an empty list gets an empty answer.
-type fakeDNS struct {
-	queries atomic.Int64
-}
-
-func newResolver(t *testing.T, zone map[string][]string) (*net.Resolver, *fakeDNS) {
-	t.Helper()
-
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	srv := &fakeDNS{}
-	done := make(chan struct{})
-
-	go func() {
-		defer close(done)
-
-		buf := make([]byte, 512)
-
-		for {
-			n, from, err := pc.ReadFrom(buf)
-			if err != nil {
-				return
-			}
-
-			srv.queries.Add(1)
-
-			if resp := answer(buf[:n], zone); resp != nil {
-				_, _ = pc.WriteTo(resp, from)
-			}
-		}
-	}()
-
-	t.Cleanup(func() {
-		_ = pc.Close()
-		<-done
-	})
-
-	r := &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-
-			return d.DialContext(ctx, "udp", pc.LocalAddr().String())
-		},
-	}
-
-	return r, srv
-}
-
-func answer(q []byte, zone map[string][]string) []byte {
-	if len(q) < 12 {
-		return nil
-	}
-
-	i := 12
-
-	var labels []string
-
-	for i < len(q) && q[i] != 0 {
-		l := int(q[i])
-		if i+1+l > len(q) {
-			return nil
-		}
-
-		labels = append(labels, string(q[i+1:i+1+l]))
-		i += 1 + l
-	}
-
-	end := i + 1 + 4
-	if end > len(q) {
-		return nil
-	}
-
-	qtype := binary.BigEndian.Uint16(q[i+1:])
-	name := strings.ToLower(strings.Join(labels, "."))
-	addrs, ok := zone[name]
-
-	resp := make([]byte, 0, 512)
-	resp = append(resp, q[0], q[1])
-
-	flags := uint16(0x8180)
-	if !ok {
-		flags |= dnsNXDomain
-	}
-
-	var rdata [][]byte
-
-	for _, s := range addrs {
-		a := netip.MustParseAddr(s)
-		switch {
-		case a.Is4() && qtype == dnsTypeA:
-			b := a.As4()
-			rdata = append(rdata, b[:])
-		case a.Is6() && qtype == dnsTypeAAAA:
-			b := a.As16()
-			rdata = append(rdata, b[:])
-		}
-	}
-
-	resp = binary.BigEndian.AppendUint16(resp, flags)
-	resp = binary.BigEndian.AppendUint16(resp, 1)
-	resp = binary.BigEndian.AppendUint16(resp, uint16(len(rdata)))
-	resp = append(resp, 0, 0, 0, 0)
-	resp = append(resp, q[12:end]...)
-
-	for _, r := range rdata {
-		resp = append(resp, 0xC0, 0x0C)
-		resp = binary.BigEndian.AppendUint16(resp, qtype)
-		resp = binary.BigEndian.AppendUint16(resp, 1)
-		resp = binary.BigEndian.AppendUint32(resp, 60)
-		resp = binary.BigEndian.AppendUint16(resp, uint16(len(r)))
-		resp = append(resp, r...)
-	}
-
-	return resp
-}
 
 func TestDialerResolve(t *testing.T) {
 	zone := map[string][]string{
@@ -178,11 +52,27 @@ func TestDialerResolve(t *testing.T) {
 			want:   []netip.Addr{netip.MustParseAddr("10.0.0.5")},
 		},
 		{
-			name:   "ports apply to allowed host",
-			policy: Policy{Allow: []string{".corp.example"}, Ports: []uint16{443}},
+			name:   "allowed host on its port",
+			policy: Policy{Allow: []string{".corp.example:443"}},
 			host:   "crm.corp.example",
-			port:   80,
-			denied: true,
+			port:   443,
+			want:   []netip.Addr{netip.MustParseAddr("10.0.0.5")},
+		},
+		{
+			name:    "allowed host on another port",
+			policy:  Policy{Allow: []string{".corp.example:443"}},
+			host:    "crm.corp.example",
+			port:    80,
+			denied:  true,
+			errText: "10.0.0.5",
+		},
+		{
+			name:    "address entry on another port",
+			policy:  Policy{Allow: []string{"10.0.0.5:443"}},
+			host:    "crm.corp.example",
+			port:    80,
+			denied:  true,
+			errText: "10.0.0.5",
 		},
 		{
 			name:   "address entry permits a name resolving to it",
@@ -223,7 +113,7 @@ func TestDialerResolve(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, _ := newResolver(t, zone)
+			r := dnstest.New(t, zone).Resolver()
 			d := &Dialer{Policy: tt.policy, Resolver: r}
 
 			got, err := d.Resolve(t.Context(), tt.host, tt.port)
@@ -243,17 +133,9 @@ func TestDialerResolve(t *testing.T) {
 	}
 }
 
-func TestDialerPortBeforeDNS(t *testing.T) {
-	r, srv := newResolver(t, map[string][]string{"public.test": {"8.8.8.8"}})
-	d := &Dialer{Policy: Policy{Ports: []uint16{443}}, Resolver: r}
-
-	_, err := d.Resolve(t.Context(), "public.test", 80)
-	require.ErrorIs(t, err, ErrDenied)
-	assert.Zero(t, srv.queries.Load())
-}
-
 func TestDialerLiteral(t *testing.T) {
-	r, srv := newResolver(t, nil)
+	srv := dnstest.New(t, nil)
+	r := srv.Resolver()
 	d := &Dialer{Resolver: r}
 
 	for _, address := range []string{"[::1]:80", "[::ffff:127.0.0.1]:80", "169.254.169.254:80"} {
@@ -263,11 +145,11 @@ func TestDialerLiteral(t *testing.T) {
 		})
 	}
 
-	assert.Zero(t, srv.queries.Load())
+	assert.Zero(t, srv.Queries())
 }
 
 func TestDialerResolveErrors(t *testing.T) {
-	r, _ := newResolver(t, map[string][]string{"empty.test": {}})
+	r := dnstest.New(t, map[string][]string{"empty.test": {}}).Resolver()
 	d := &Dialer{Resolver: r}
 
 	for _, host := range []string{"missing.test", "empty.test"} {
@@ -300,7 +182,7 @@ func TestDialerDialContext(t *testing.T) {
 		}
 	}()
 
-	r, _ := newResolver(t, map[string][]string{"local.test": {"127.0.0.1"}})
+	r := dnstest.New(t, map[string][]string{"local.test": {"127.0.0.1"}}).Resolver()
 	addr := ln.Addr().String()
 	_, port, _ := net.SplitHostPort(addr)
 

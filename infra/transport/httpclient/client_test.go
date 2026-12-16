@@ -2,10 +2,12 @@ package httpclient
 
 import (
 	"crypto/tls"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,6 +41,8 @@ func TestNew_Errors(t *testing.T) {
 		{"invalid policy", Config{}, []Option{WithEgressPolicy(egress.Policy{Allow: []string{"*"}})}, "Policy.Allow"},
 		{"negative timeout", Config{DialTimeout: -1}, []Option{WithInternalTargets()}, "DialTimeout"},
 		{"missing CA", Config{TLS: TLS{CA: "/nonexistent"}}, []Option{WithInternalTargets()}, "httpclient: "},
+		{"invalid proxy", Config{}, []Option{WithInternalTargets(), WithProxy(ProxyConfig{HTTPProxy: "http://user:secret@"})}, "http_proxy"},
+		{"proxy scheme", Config{}, []Option{WithEgressPolicy(egress.Policy{}), WithProxy(ProxyConfig{HTTPProxy: "foo://user:secret@p:3128"})}, "unsupported scheme"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -47,6 +51,7 @@ func TestNew_Errors(t *testing.T) {
 			assert.Nil(t, c)
 			assert.Contains(t, err.Error(), tt.want)
 			assert.Contains(t, err.Error(), "httpclient: ")
+			assert.NotContains(t, err.Error(), "secret")
 		})
 	}
 }
@@ -54,6 +59,8 @@ func TestNew_Errors(t *testing.T) {
 func TestNew_ErrorsWithTLSFiles(t *testing.T) {
 	caFile, certFile, keyFile := tlstest.NewCA(t).Write(t, t.TempDir(), "localhost")
 	cfg := Config{TLS: TLS{CA: caFile, Cert: certFile, Key: keyFile}}
+	proxyFile := filepath.Join(t.TempDir(), "proxy.yaml")
+	writeProxyFile(t, proxyFile, "http_proxy: http://user:secret@p:3128\nno_proxy: 10.0.0.0/33\n")
 
 	tests := []struct {
 		name string
@@ -62,6 +69,7 @@ func TestNew_ErrorsWithTLSFiles(t *testing.T) {
 	}{
 		{"negative redirects", []Option{WithInternalTargets(), WithRedirects(-1)}, "WithRedirects"},
 		{"invalid retry policy", []Option{WithInternalTargets(), WithRetry(RetryPolicy{MaxAttempts: -1})}, "MaxAttempts"},
+		{"invalid proxy file", []Option{WithInternalTargets(), WithProxy(ProxyConfig{File: proxyFile})}, "no_proxy"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,6 +79,7 @@ func TestNew_ErrorsWithTLSFiles(t *testing.T) {
 			require.Error(t, err)
 			assert.Nil(t, c)
 			assert.Contains(t, err.Error(), tt.want)
+			assert.NotContains(t, err.Error(), "secret")
 		})
 	}
 }
@@ -81,7 +90,7 @@ func TestNew_Defaults(t *testing.T) {
 
 	cfg, err := Config{}.withDefaults()
 	require.NoError(t, err)
-	tr, err := newTransport(cfg, &o)
+	tr, _, err := newTransport(cfg, &o)
 	require.NoError(t, err)
 
 	assert.Equal(t, 10*time.Second, cfg.DialTimeout)
@@ -102,7 +111,7 @@ func TestNew_TLSOptions(t *testing.T) {
 	WithInsecureSkipVerify()(&o)
 	WithTLSRenegotiation()(&o)
 
-	tr, err := newTransport(Config{}, &o)
+	tr, _, err := newTransport(Config{}, &o)
 	require.NoError(t, err)
 	assert.True(t, tr.TLSClientConfig.InsecureSkipVerify)
 	assert.Equal(t, tls.RenegotiateFreelyAsClient, tr.TLSClientConfig.Renegotiation)
@@ -169,6 +178,96 @@ func TestNew_UserAgent(t *testing.T) {
 			assert.Equal(t, tt.header, req.Header.Values("User-Agent"))
 		})
 	}
+}
+
+func TestNew_ProxyFileReadOnce(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "proxy.yaml")
+	writeProxyFile(t, file, "http_proxy: http://a:3128\n")
+
+	var o options
+	WithInternalTargets()(&o)
+	WithProxy(ProxyConfig{File: file})(&o)
+	require.NoError(t, o.validate(Config{}))
+
+	// New starts the settings that validate loaded, without a second read.
+	writeProxyFile(t, file, "no_proxy: 10.0.0.0/33\n")
+
+	s := startProxySettings(o.proxyLoaded, *o.proxy, testLogger(nil), func() {})
+	defer s.stop()
+
+	assert.Equal(t, "http://a:3128", proxyOf(t, s, "http://a.test/"))
+}
+
+func TestNew_Proxy(t *testing.T) {
+	var got atomic.Pointer[string]
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		u := r.URL.String()
+		got.Store(&u)
+	}))
+	defer proxy.Close()
+
+	c, err := New(Config{}, WithInternalTargets(), WithProxy(ProxyConfig{HTTPProxy: proxy.URL}))
+	require.NoError(t, err)
+
+	resp, err := c.Get("http://target.test/path")
+	require.NoError(t, err)
+
+	_ = resp.Body.Close()
+
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NotNil(t, got.Load())
+	assert.Equal(t, "http://target.test/path", *got.Load())
+}
+
+func TestNew_ProxyFileClosesIdleConnections(t *testing.T) {
+	setProxyRefresh(t, 10*time.Millisecond)
+
+	// Registered first, so it runs after the other cleanups.
+	ignore := goleak.IgnoreCurrent()
+
+	t.Cleanup(func() { goleak.VerifyNone(t, ignore) })
+
+	var opened, closed atomic.Int32
+
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	proxy.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		switch s { //nolint:exhaustive // only opened and closed conns are counted
+		case http.StateNew:
+			opened.Add(1)
+		case http.StateClosed:
+			closed.Add(1)
+		}
+	}
+	proxy.Start()
+	t.Cleanup(proxy.Close)
+
+	file := filepath.Join(t.TempDir(), "proxy.yaml")
+	writeProxyFile(t, file, "http_proxy: "+proxy.URL+"\n")
+
+	c, stop, err := newClient(Config{}, WithInternalTargets(), WithLogger(testLogger(nil)), WithProxy(ProxyConfig{File: file}))
+	require.NoError(t, err)
+	t.Cleanup(stop)
+
+	get := func() {
+		t.Helper()
+
+		resp, err := c.Get("http://target.test/")
+		require.NoError(t, err)
+
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+
+	get()
+	get()
+	require.Equal(t, int32(1), opened.Load(), "the second request reuses the idle connection")
+
+	writeProxyFile(t, file, "http_proxy: "+proxy.URL+"\nno_proxy: other.test\n")
+	require.Eventually(t, func() bool { return closed.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	get()
+	assert.Equal(t, int32(2), opened.Load())
 }
 
 func TestClient_RedactsErrors(t *testing.T) {

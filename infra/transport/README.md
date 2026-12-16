@@ -123,15 +123,30 @@ Headers from `WithHeaders` and `WithForwardedHeaders` reach the tenant too.
 
 ```go
 conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
-	grpcclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+	grpcclient.WithEgressPolicy(egress.Policy{}),
 )
 ```
 
 `Allow` keeps addresses, prefixes and host names reachable; a host name is
-trusted with whatever it resolves to:
+trusted with whatever it resolves to. Ports and inclusive ranges after a colon
+limit an entry to them; an IPv6 address with ports goes in brackets:
+
+```yaml
+egress:
+  allow:
+    - 10.20.0.0/16
+    - db.internal:5432,6432
+    - .svc.cluster.local:80,8000-8099
+    - "[fd00::/8]:443"
+```
+
+In an environment variable entries are separated by whitespace:
 
 ```go
-egress.Policy{Allow: []string{"10.20.0.0/16", "crm.corp.example", ".hooks.example"}}
+// EGRESS_ALLOW="db.internal:5432,6432 10.0.5.0/24:8000-8099 [fd00::1]:443"
+allow, err := egress.ParseAllow(os.Getenv("EGRESS_ALLOW"))
+
+policy := egress.Policy{Allow: allow}
 ```
 
 ## HTTP client
@@ -153,7 +168,7 @@ sent:
 
 ```go
 client, err := httpclient.New(httpclient.Config{},
-	httpclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+	httpclient.WithEgressPolicy(egress.Policy{}),
 )
 ```
 
@@ -166,6 +181,20 @@ client, err := httpclient.New(httpclient.Config{},
 | `WithRedirects` | 5 |
 | `WithSensitiveHeaders` | none |
 | `WithRetry` | off; a zero `RetryPolicy` retries idempotent methods on 429 and 502–504, 3 attempts |
+| `WithProxy` | none |
+
+### Proxy
+
+```go
+proxy := httpclient.FromEnvironment()
+proxy.File = "/etc/webitel/proxy.yaml" // http_proxy, https_proxy, no_proxy; reread every minute
+
+client, err := httpclient.New(cfg, httpclient.WithEgressPolicy(policy), httpclient.WithProxy(proxy))
+```
+
+With a policy the target is checked before the request goes to the proxy.
+`httpclient.HookDefaultTransport(proxy, log)` sets the same proxy, without the
+policy, on `http.DefaultTransport` for SDKs.
 
 ## Testing services
 
