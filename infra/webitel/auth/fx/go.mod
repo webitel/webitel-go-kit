@@ -6,8 +6,8 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/webitel/webitel-go-kit/infra/discovery v0.1.0
 	github.com/webitel/webitel-go-kit/infra/transport v0.2.0
-	github.com/webitel/webitel-go-kit/infra/transport/fx v0.0.0-20261215191716-8b277425581a
-	github.com/webitel/webitel-go-kit/infra/webitel/auth v0.2.1-0.20261215191719-b742fab139fa
+	github.com/webitel/webitel-go-kit/infra/transport/fx v0.1.0
+	github.com/webitel/webitel-go-kit/infra/webitel/auth v0.3.0
 	github.com/webitel/webitel-go-kit/pkg/logging v0.1.1
 	go.uber.org/fx v1.24.0
 	go.uber.org/goleak v1.3.0
