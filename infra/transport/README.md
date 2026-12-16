@@ -1,8 +1,10 @@
 # Webitel Transport
 
 gRPC transport for Webitel services: a server with the shared defaults
-(`grpcserver`), an in-memory test server (`grpcserver/grpcservertest`) and the
-endpoint helpers used by service discovery (`endpoint`).
+(`grpcserver`), a client with discovery, retries and error conversion
+(`grpcclient`), an in-memory test server (`grpcserver/grpcservertest`), the
+endpoint helpers used by service discovery (`endpoint`) and an egress policy for
+connections to tenant addresses (`egress`).
 
 ```bash
 go get github.com/webitel/webitel-go-kit/infra/transport
@@ -65,6 +67,68 @@ grpcserver.WithAuthzPolicy(grpcserver.AuthzPolicy{
 	},
 }),
 grpcserver.WithServiceMethods("/contacts.v1.Internal/Merge"),
+```
+
+## gRPC client
+
+`grpcclient.Dial` returns a `*grpc.ClientConn` with TLS from PEM files,
+OpenTelemetry, keepalive, retries on `UNAVAILABLE` and round robin over the
+discovery instances. A failed call returns a `pkg/errors` value with the code
+and ID the server sent.
+
+```go
+conn, err := grpcclient.Dial("discovery:///storage",
+	grpcclient.Config{
+		TLS: grpcclient.TLS{Enabled: true, CA: "/certs/ca.pem", Cert: "/certs/tls.crt", Key: "/certs/tls.key"},
+	},
+	grpcclient.WithDiscovery(d),
+	grpcclient.WithLogger(log),
+	grpcclient.WithForwardedToken(auth.TokenHeader),
+)
+if err != nil {
+	return err
+}
+defer conn.Close()
+
+client := storagepb.NewStorageClient(conn)
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `TLS.Enabled` | `false` | TLS on; `CA` is then required, `Cert` and `Key` turn on mutual TLS |
+| `TLS.ServerName` | host of the target | host name the server certificate is verified for |
+| `Timeout` | 10s | deadline of a unary call that has none |
+| `MaxRecvMsgSize` | 4 MiB | bytes |
+
+### Choose an instance
+
+`WithSelector` narrows the instances of a connection, the context narrows one
+call. A call that no instance matches fails with `UNAVAILABLE`.
+
+```go
+grpcclient.WithSelector(discovery.MinVersion("26.2.0"))
+
+ctx = discovery.ContextWithInstance(ctx, instanceID)
+```
+
+## Egress policy
+
+For a target a tenant can set, such as a webhook URL, `egress.Policy` refuses
+loopback, link-local, reserved and, unless allowed, private addresses after name
+resolution. A refused call fails with an error that wraps `egress.ErrDenied`.
+Headers from `WithHeaders` and `WithForwardedHeaders` reach the tenant too.
+
+```go
+conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
+	grpcclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+)
+```
+
+In an HTTP client, put `Policy.Control` into the dialer and leave `Proxy` nil:
+
+```go
+d := &net.Dialer{Timeout: 10 * time.Second, ControlContext: policy.Control}
+client := &http.Client{Transport: &http.Transport{DialContext: d.DialContext}}
 ```
 
 ## Testing services
