@@ -52,11 +52,27 @@ func TestDialerResolve(t *testing.T) {
 			want:   []netip.Addr{netip.MustParseAddr("10.0.0.5")},
 		},
 		{
-			name:   "ports apply to allowed host",
-			policy: Policy{Allow: []string{".corp.example"}, Ports: []uint16{443}},
+			name:   "allowed host on its port",
+			policy: Policy{Allow: []string{".corp.example:443"}},
 			host:   "crm.corp.example",
-			port:   80,
-			denied: true,
+			port:   443,
+			want:   []netip.Addr{netip.MustParseAddr("10.0.0.5")},
+		},
+		{
+			name:    "allowed host on another port",
+			policy:  Policy{Allow: []string{".corp.example:443"}},
+			host:    "crm.corp.example",
+			port:    80,
+			denied:  true,
+			errText: "10.0.0.5",
+		},
+		{
+			name:    "address entry on another port",
+			policy:  Policy{Allow: []string{"10.0.0.5:443"}},
+			host:    "crm.corp.example",
+			port:    80,
+			denied:  true,
+			errText: "10.0.0.5",
 		},
 		{
 			name:   "address entry permits a name resolving to it",
@@ -115,16 +131,6 @@ func TestDialerResolve(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
-}
-
-func TestDialerPortBeforeDNS(t *testing.T) {
-	srv := dnstest.New(t, map[string][]string{"public.test": {"8.8.8.8"}})
-	r := srv.Resolver()
-	d := &Dialer{Policy: Policy{Ports: []uint16{443}}, Resolver: r}
-
-	_, err := d.Resolve(t.Context(), "public.test", 80)
-	require.ErrorIs(t, err, ErrDenied)
-	assert.Zero(t, srv.Queries())
 }
 
 func TestDialerLiteral(t *testing.T) {

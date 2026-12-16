@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -123,19 +122,13 @@ func removeZone(hostport string) string {
 }
 
 func (r *proxyRoute) check(ctx context.Context, host string, port uint16) error {
-	p := r.dialer.Policy
-
-	if !p.AllowsHost(host) {
-		_, err := r.dialer.Resolve(ctx, host, port)
-
-		return err
+	if r.dialer.Policy.AllowsHost(host, port) {
+		return nil
 	}
 
-	if len(p.Ports) > 0 && !slices.Contains(p.Ports, port) {
-		return fmt.Errorf("httpclient: %w: port %d", egress.ErrDenied, port)
-	}
+	_, err := r.dialer.Resolve(ctx, host, port)
 
-	return nil
+	return err
 }
 
 func (r *proxyRoute) dial(ctx context.Context, network, addr string) (net.Conn, error) {

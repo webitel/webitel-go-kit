@@ -253,11 +253,9 @@ func TestProxyRouteDenied(t *testing.T) {
 			wantProxy: []string{"GET http://public.test/redirect?to=http://internal.test/"},
 		},
 		{
-			name:    "allowed host on another port",
-			opts:    []Option{WithEgressPolicy(egress.Policy{Allow: []string{"crm.corp.example"}, Ports: []uint16{443}})},
-			target:  "http://crm.corp.example/",
-			wantURL: "http://crm.corp.example/",
-			noDNS:   true,
+			name:   "allowed host on another port",
+			opts:   []Option{WithEgressPolicy(egress.Policy{Allow: []string{"internal.test:443"}})},
+			target: "http://internal.test/",
 		},
 		{
 			name:   "allowed name does not cover another host",
@@ -360,6 +358,12 @@ func TestProxyRouteAllowed(t *testing.T) {
 		{
 			name:      "allowed host",
 			policy:    egress.Policy{Allow: []string{"crm.corp.example"}},
+			target:    "http://crm.corp.example/",
+			wantProxy: []string{"GET http://crm.corp.example/"},
+		},
+		{
+			name:      "allowed host on its port",
+			policy:    egress.Policy{Allow: []string{"crm.corp.example:80"}},
 			target:    "http://crm.corp.example/",
 			wantProxy: []string{"GET http://crm.corp.example/"},
 		},

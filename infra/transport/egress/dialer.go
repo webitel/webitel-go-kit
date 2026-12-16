@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
 	"strconv"
 )
 
@@ -19,10 +18,6 @@ type Dialer struct {
 }
 
 func (d *Dialer) Resolve(ctx context.Context, host string, port uint16) ([]netip.Addr, error) {
-	if len(d.Policy.Ports) > 0 && !slices.Contains(d.Policy.Ports, port) {
-		return nil, fmt.Errorf("%w: port %d", ErrDenied, port)
-	}
-
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if !d.Policy.permits(netip.AddrPortFrom(addr, port).String()) {
 			return nil, fmt.Errorf("%w: %s", ErrDenied, addr)
@@ -45,7 +40,7 @@ func (d *Dialer) Resolve(ctx context.Context, host string, port uint16) ([]netip
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
 
-	if d.Policy.AllowsHost(host) {
+	if d.Policy.AllowsHost(host, port) {
 		return addrs, nil
 	}
 
@@ -76,7 +71,7 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 
 	dialer := d.Dialer
 
-	if !d.Policy.AllowsHost(host) {
+	if !d.Policy.AllowsHost(host, uint16(port)) {
 		dialer.ControlContext = d.Policy.Control
 	}
 

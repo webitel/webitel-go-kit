@@ -14,7 +14,7 @@ import (
 
 func ExampleNew() {
 	client, err := httpclient.New(httpclient.Config{},
-		httpclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+		httpclient.WithEgressPolicy(egress.Policy{}),
 	)
 	if err != nil {
 		log.Fatal(err)
@@ -54,15 +54,15 @@ func ExampleNew_internalTargets() {
 
 func ExampleClient() {
 	client, err := httpclient.New(httpclient.Config{},
-		httpclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+		httpclient.WithEgressPolicy(egress.Policy{}),
 	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	_, err = client.Get("http://user:pass@hooks.example:8080/notify?token=secret")
+	_, err = client.Get("http://user:pass@169.254.169.254/notify?token=secret")
 	fmt.Println(err)
-	// Output: Get "http://REDACTED:REDACTED@hooks.example:8080/notify?token=REDACTED": egress: address not allowed: port 8080
+	// Output: Get "http://REDACTED:REDACTED@169.254.169.254/notify?token=REDACTED": egress: address not allowed: 169.254.169.254
 }
 
 func ExampleWithProxy() {
@@ -70,7 +70,7 @@ func ExampleWithProxy() {
 	proxy.File = "/etc/webitel/proxy.yaml" // http_proxy, https_proxy, no_proxy; reread every minute
 
 	client, err := httpclient.New(httpclient.Config{},
-		httpclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+		httpclient.WithEgressPolicy(egress.Policy{}),
 		httpclient.WithProxy(proxy),
 	)
 	if err != nil {

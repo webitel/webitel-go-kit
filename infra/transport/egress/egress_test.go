@@ -62,14 +62,25 @@ func TestPolicyControl(t *testing.T) {
 		{"nat64 loopback", "[64:ff9b::7f00:1]:80", Policy{}, false},
 		{"nat64 public", "[64:ff9b::808:808]:443", Policy{}, true},
 		{"nat64 local-use", "[64:ff9b:1::808:808]:443", Policy{}, false},
-		{"port allowed", "8.8.8.8:443", Policy{Ports: []uint16{443}}, true},
-		{"port denied", "8.8.8.8:80", Policy{Ports: []uint16{443}}, false},
-		{
-			"port applies to allow",
-			"10.0.0.5:80",
-			Policy{Allow: []string{"10.0.0.0/8"}, Ports: []uint16{443}},
-			false,
-		},
+		{"public on another port than an entry", "8.8.8.8:80", Policy{Allow: []string{"10.0.0.0/8:443"}}, true},
+		{"prefix entry on its port", "10.0.0.5:443", Policy{Allow: []string{"10.0.0.0/8:443"}}, true},
+		{"prefix entry on another port", "10.0.0.5:80", Policy{Allow: []string{"10.0.0.0/8:443"}}, false},
+		{"address entry on its port", "10.0.0.5:443", Policy{Allow: []string{"10.0.0.5:443"}}, true},
+		{"repeated entry", "10.0.0.5:8080", Policy{Allow: []string{"10.0.0.5:443", "10.0.0.5:8080"}}, true},
+		{"loopback entry on its port", "127.0.0.1:8080", Policy{Allow: []string{"127.0.0.1:8080"}}, true},
+		{"loopback entry on another port", "127.0.0.1:22", Policy{Allow: []string{"127.0.0.1:8080"}}, false},
+		{"ipv6 entry on its port", "[fd00::1]:443", Policy{Allow: []string{"[fd00::1]:443"}}, true},
+		{"ipv6 entry on another port", "[fd00::1]:80", Policy{Allow: []string{"[fd00::1]:443"}}, false},
+		{"ipv6 prefix entry on its port", "[fd00::5]:443", Policy{Allow: []string{"[fd00::/8]:443"}}, true},
+		{"ipv6 entry without a port", "[fd00::1]:80", Policy{Allow: []string{"fd00::1"}}, true},
+		{"port list first", "10.0.0.5:5432", Policy{Allow: []string{"10.0.0.5:5432,6432"}}, true},
+		{"port list second", "10.0.0.5:6432", Policy{Allow: []string{"10.0.0.5:5432,6432"}}, true},
+		{"port list other", "10.0.0.5:7432", Policy{Allow: []string{"10.0.0.5:5432,6432"}}, false},
+		{"range low end", "10.0.5.7:8000", Policy{Allow: []string{"10.0.5.0/24:8000-8099"}}, true},
+		{"range high end", "10.0.5.7:8099", Policy{Allow: []string{"10.0.5.0/24:8000-8099"}}, true},
+		{"below range", "10.0.5.7:7999", Policy{Allow: []string{"10.0.5.0/24:8000-8099"}}, false},
+		{"above range", "10.0.5.7:8100", Policy{Allow: []string{"10.0.5.0/24:8000-8099"}}, false},
+		{"ipv6 port list", "[fd00::1]:8443", Policy{Allow: []string{"[fd00::1]:443,8443"}}, true},
 		{"not an ip", "not-an-ip:80", Policy{}, false},
 		{"address entry", "10.0.0.5:80", Policy{Allow: []string{"10.0.0.5"}}, true},
 		{"address entry other address", "10.0.0.6:80", Policy{Allow: []string{"10.0.0.5"}}, false},
@@ -156,12 +167,40 @@ func TestPolicyValidate(t *testing.T) {
 		{"prefix v6 not masked", []string{"fd00::1/8"}, "fd00::/8", false},
 		{"prefix bits", []string{"10.0.0.0/33"}, "10.0.0.0/33", false},
 		{"prefix of a name", []string{"crm.example/8"}, "crm.example/8", false},
-		{"bracketed ipv6", []string{"[::1]"}, "without brackets", false},
-		{"bracketed ipv6 prefix", []string{"[fd00::]/8"}, "without brackets", false},
+		{"name with port", []string{"db.internal:5432"}, "", true},
+		{"suffix with port", []string{".svc.cluster.local:8080"}, "", true},
+		{"ipv4 with port", []string{"10.0.5.7:443"}, "", true},
+		{"prefix with port", []string{"10.0.5.0/24:8080"}, "", true},
+		{"ipv6 with port", []string{"[fd00::1]:443"}, "", true},
+		{"ipv6 prefix with port", []string{"[fd00::/8]:443"}, "", true},
+		{"max port", []string{"db.internal:65535"}, "", true},
+		{"port list", []string{"db.internal:5432,6432"}, "", true},
+		{"port range", []string{"10.0.5.0/24:8000-8099"}, "", true},
+		{"ipv6 port list", []string{"[fd00::1]:443,8443"}, "", true},
+		{"list with a range", []string{".svc.cluster.local:80,8000-8099"}, "", true},
+		{"one-port range", []string{"db.internal:80-80"}, "", true},
+		{"repeated entry", []string{"db.internal:5432", "db.internal:5432"}, "", true},
+		{"reversed range", []string{"db.internal:9000-8000"}, "runs backwards", false},
+		{"empty item", []string{"db.internal:5432,,6432"}, `invalid port ""`, false},
+		{"trailing comma", []string{"db.internal:5432,"}, `invalid port ""`, false},
+		{"space in port list", []string{"db.internal:5432, 6432"}, "contains spaces", false},
+		{"range from zero", []string{"db.internal:0-80"}, "invalid port", false},
+		{"range past max", []string{"db.internal:80-65536"}, "invalid port", false},
+		{"open range", []string{"db.internal:80-"}, "invalid port", false},
+		{"range of ranges", []string{"db.internal:80-90-100"}, "invalid port", false},
+		{"zero port", []string{"db.internal:0"}, "invalid port", false},
+		{"port out of range", []string{"db.internal:65536"}, "invalid port", false},
+		{"empty port", []string{"db.internal:"}, "invalid port", false},
+		{"port with letters", []string{"db.internal:80x"}, "invalid port", false},
+		{"signed port", []string{"db.internal:+80"}, "invalid port", false},
+		{"ipv6 zero port", []string{"[fd00::1]:0"}, "invalid port", false},
+		{"bracketed ipv6", []string{"[::1]"}, "with ports", false},
+		{"bracketed ipv6 prefix", []string{"[fd00::]/8"}, "with ports", false},
+		{"bracketed ipv4 with port", []string{"[10.0.0.1]:443"}, "with ports", false},
+		{"bad name with port", []string{"a@b:80"}, "a@b:80", false},
+		{"bad prefix with port", []string{"10.0.0.1/8:443"}, "10.0.0.0/8", false},
 		{"zoned ipv6", []string{"fe80::1%eth0"}, "fe80::1%eth0", false},
 		{"wildcard", []string{"*.corp"}, "*.corp", false},
-		{"port", []string{"host:80"}, "host:80", false},
-		{"ipv4 with port", []string{"10.0.0.1:80"}, "10.0.0.1:80", false},
 		{"non-ascii", []string{"кирилиця.укр"}, "кирилиця.укр", false},
 		{"lone dot", []string{"."}, `"."`, false},
 		{"trailing dot", []string{"crm.example.local."}, "crm.example.local.", false},
@@ -226,7 +265,65 @@ func TestPolicyAllowsHost(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, Policy{Allow: tt.allow}.AllowsHost(tt.host))
+			assert.Equal(t, tt.want, Policy{Allow: tt.allow}.AllowsHost(tt.host, 443))
+		})
+	}
+}
+
+func TestPolicyAllowsHostPort(t *testing.T) {
+	tests := []struct {
+		name  string
+		allow []string
+		port  uint16
+		want  bool
+	}{
+		{"entry without a port", []string{"crm.example.local"}, 8080, true},
+		{"entry on its port", []string{"crm.example.local:8080"}, 8080, true},
+		{"entry on another port", []string{"crm.example.local:8080"}, 443, false},
+		{"suffix on its port", []string{".example.local:8080"}, 8080, true},
+		{"suffix on another port", []string{".example.local:8080"}, 443, false},
+		{"repeated entry", []string{"crm.example.local:443", "crm.example.local:8080"}, 8080, true},
+		{"port list", []string{"crm.example.local:443,8080"}, 8080, true},
+		{"port list other", []string{"crm.example.local:443,8080"}, 80, false},
+		{"suffix with a range", []string{".example.local:80,8000-8099"}, 8050, true},
+		{"suffix outside the range", []string{".example.local:80,8000-8099"}, 8100, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, Policy{Allow: tt.allow}.AllowsHost("crm.example.local", tt.port))
+		})
+	}
+}
+
+func TestParseAllow(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want []string
+		bad  string
+	}{
+		{"empty", "", nil, ""},
+		{"only spaces", " \n\t ", nil, ""},
+		{"env value", "db.internal:5432,6432 10.0.5.0/24:8000-8099 [fd00::1]:443", []string{"db.internal:5432,6432", "10.0.5.0/24:8000-8099", "[fd00::1]:443"}, ""},
+		{"lines", "db.internal:5432\n  .svc.cluster.local:80,8000-8099\n", []string{"db.internal:5432", ".svc.cluster.local:80,8000-8099"}, ""},
+		{"bad entry", "db.internal:5432 db.internal:9000-8000", nil, "db.internal:9000-8000"},
+		{"entries split by commas", "a.example,b.example", nil, "a.example,b.example"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseAllow(tt.in)
+			if tt.bad != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.bad)
+				assert.Nil(t, got)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

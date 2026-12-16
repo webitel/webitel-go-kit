@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 var ErrDenied = errors.New("egress: address not allowed")
@@ -19,11 +21,39 @@ type Policy struct {
 	// 192.168.0.0/16, 100.64.0.0/10 and fc00::/7.
 	AllowPrivate bool
 
-	// Allow lists addresses, prefixes and host names permitted even if private or forbidden.
+	// Allow lists addresses, prefixes and host names permitted even if private
+	// or forbidden. An entry with ports, such as db.internal:5432,6432 or
+	// [fd00::/8]:8000-8099, permits only those ports.
 	Allow []string
+}
 
-	// Ports applies to Allow prefixes too.
-	Ports []uint16
+type entry struct {
+	pfx   netip.Prefix
+	name  string
+	ports []portRange
+}
+
+type portRange struct{ lo, hi uint16 }
+
+func (e entry) allowsPort(port uint16) bool {
+	return len(e.ports) == 0 || slices.ContainsFunc(e.ports, func(r portRange) bool {
+		return r.lo <= port && port <= r.hi
+	})
+}
+
+// ParseAllow reads Allow entries separated by whitespace, not commas: commas
+// separate the ports of an entry.
+func ParseAllow(s string) ([]string, error) {
+	allow := strings.Fields(s)
+	if len(allow) == 0 {
+		return nil, nil
+	}
+
+	if err := (Policy{Allow: allow}).Validate(); err != nil {
+		return nil, err
+	}
+
+	return allow, nil
 }
 
 var (
@@ -73,7 +103,7 @@ func parsePrefixes(s ...string) []netip.Prefix {
 
 func (p Policy) Validate() error {
 	for _, e := range p.Allow {
-		if _, _, err := parseEntry(e); err != nil {
+		if _, err := parseEntry(e); err != nil {
 			return fmt.Errorf("egress: invalid Policy.Allow entry %q: %w", e, err)
 		}
 	}
@@ -81,32 +111,89 @@ func (p Policy) Validate() error {
 	return nil
 }
 
-func parseEntry(e string) (netip.Prefix, bool, error) {
-	if strings.HasPrefix(e, "[") {
-		return netip.Prefix{}, false, errors.New("write an IPv6 address without brackets")
+func parseEntry(e string) (entry, error) {
+	if strings.ContainsFunc(e, unicode.IsSpace) {
+		return entry{}, errors.New("contains spaces")
 	}
 
-	if strings.Contains(e, "/") {
-		pfx, err := parsePrefix(e)
-
-		return pfx, false, err
+	v, ports, err := splitPorts(e)
+	if err != nil {
+		return entry{}, err
 	}
 
-	if a, err := netip.ParseAddr(e); err == nil {
+	if strings.Contains(v, "/") {
+		pfx, err := parsePrefix(v)
+
+		return entry{pfx: pfx, ports: ports}, err
+	}
+
+	if a, err := netip.ParseAddr(v); err == nil {
 		if a.Zone() != "" {
-			return netip.Prefix{}, false, errors.New("address with a zone")
+			return entry{}, errors.New("address with a zone")
 		}
 
 		a = a.Unmap()
 
-		return netip.PrefixFrom(a, a.BitLen()), false, nil
+		return entry{pfx: netip.PrefixFrom(a, a.BitLen()), ports: ports}, nil
 	}
 
-	if err := checkName(e); err != nil {
-		return netip.Prefix{}, false, err
+	if err := checkName(v); err != nil {
+		return entry{}, err
 	}
 
-	return netip.Prefix{}, true, nil
+	return entry{name: v, ports: ports}, nil
+}
+
+// splitPorts leaves a bare IPv6 address or prefix whole: its last group is not a port.
+func splitPorts(e string) (string, []portRange, error) {
+	var v, p string
+
+	switch {
+	case strings.HasPrefix(e, "["):
+		i := strings.Index(e, "]:")
+		if i < 0 || !strings.Contains(e[1:i], ":") {
+			return "", nil, errors.New("brackets are for an IPv6 address with ports, such as [fd00::1]:443")
+		}
+
+		v, p = e[1:i], e[i+2:]
+	case strings.Count(e, ":") == 1:
+		i := strings.IndexByte(e, ':')
+		v, p = e[:i], e[i+1:]
+	default:
+		return e, nil, nil
+	}
+
+	var ports []portRange
+
+	for item := range strings.SplitSeq(p, ",") {
+		lo, hi, isRange := strings.Cut(item, "-")
+		if !isRange {
+			hi = lo
+		}
+
+		r := portRange{lo: parsePort(lo), hi: parsePort(hi)}
+
+		switch {
+		case r.lo == 0 || r.hi == 0:
+			return "", nil, fmt.Errorf("invalid port %q", item)
+		case r.lo > r.hi:
+			return "", nil, fmt.Errorf("port range %q runs backwards", item)
+		}
+
+		ports = append(ports, r)
+	}
+
+	return v, ports, nil
+}
+
+// parsePort returns 0 for anything but a port from 1 to 65535.
+func parsePort(s string) uint16 {
+	n, err := strconv.ParseUint(s, 10, 16)
+	if err != nil {
+		return 0
+	}
+
+	return uint16(n)
 }
 
 func parsePrefix(e string) (netip.Prefix, error) {
@@ -158,22 +245,23 @@ func checkName(e string) error {
 	return nil
 }
 
-func (p Policy) AllowsHost(host string) bool {
+func (p Policy) AllowsHost(host string, port uint16) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	if _, err := netip.ParseAddr(host); err == nil {
 		return false
 	}
 
-	return slices.ContainsFunc(p.Allow, func(e string) bool {
-		if _, name, err := parseEntry(e); err != nil || !name {
+	return slices.ContainsFunc(p.Allow, func(s string) bool {
+		e, err := parseEntry(s)
+		if err != nil || e.name == "" || !e.allowsPort(port) {
 			return false
 		}
 
-		if strings.HasPrefix(e, ".") {
-			return len(host) > len(e) && strings.HasSuffix(host, e)
+		if strings.HasPrefix(e.name, ".") {
+			return len(host) > len(e.name) && strings.HasSuffix(host, e.name)
 		}
 
-		return host == e
+		return host == e.name
 	})
 }
 
@@ -193,14 +281,10 @@ func (p Policy) permits(address string) bool {
 		return false
 	}
 
-	if len(p.Ports) > 0 && !slices.Contains(p.Ports, ap.Port()) {
-		return false
-	}
-
 	orig := ap.Addr().WithZone("")
 
 	addr := unwrap(orig)
-	if p.allowsAddr(orig, addr) {
+	if p.allowsAddr(orig, addr, ap.Port()) {
 		return true
 	}
 
@@ -211,11 +295,11 @@ func (p Policy) permits(address string) bool {
 	return !matches(forbidden, addr)
 }
 
-func (p Policy) allowsAddr(orig, addr netip.Addr) bool {
-	return slices.ContainsFunc(p.Allow, func(e string) bool {
-		pfx, name, err := parseEntry(e)
+func (p Policy) allowsAddr(orig, addr netip.Addr, port uint16) bool {
+	return slices.ContainsFunc(p.Allow, func(s string) bool {
+		e, err := parseEntry(s)
 
-		return err == nil && !name && (pfx.Contains(orig) || pfx.Contains(addr))
+		return err == nil && e.name == "" && e.allowsPort(port) && (e.pfx.Contains(orig) || e.pfx.Contains(addr))
 	})
 }
 
