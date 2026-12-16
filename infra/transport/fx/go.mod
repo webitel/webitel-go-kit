@@ -6,10 +6,10 @@ require (
 	github.com/hashicorp/consul/api v1.33.2
 	github.com/stretchr/testify v1.12.1
 	github.com/webitel/webitel-go-kit/infra/discovery v0.1.0
-	github.com/webitel/webitel-go-kit/infra/discovery/fx v0.1.1-0.20261215190639-470693e14892
+	github.com/webitel/webitel-go-kit/infra/discovery/fx v0.2.0
 	github.com/webitel/webitel-go-kit/infra/health v0.4.0
 	github.com/webitel/webitel-go-kit/infra/health/fx v0.2.0
-	github.com/webitel/webitel-go-kit/infra/transport v0.1.2-0.20261215191711-3eabbea1bbd5
+	github.com/webitel/webitel-go-kit/infra/transport v0.2.0
 	github.com/webitel/webitel-go-kit/pkg/logging v0.1.1
 	go.uber.org/fx v1.24.0
 	go.uber.org/goleak v1.3.0

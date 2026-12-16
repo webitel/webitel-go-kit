@@ -79,8 +79,8 @@ github.com/webitel/webitel-go-kit/infra/health v0.4.0 h1:X8t4UDUjZg7HC8jqqB5lF3U
 github.com/webitel/webitel-go-kit/infra/health v0.4.0/go.mod h1:qumOZfpiFfBSIxGd3CMiEyiNKY4xNaVpUh6nlnTgoPk=
 github.com/webitel/webitel-go-kit/infra/otel v0.8.0 h1:hLyFc4kEYBXV76daKS01RVMaNKwRTM7lV/tR6G7VdcY=
 github.com/webitel/webitel-go-kit/infra/otel v0.8.0/go.mod h1:VB0eZhLv9btOdKXKXlq4YwKsz5NsDyvUEVM5PPpFVB4=
-github.com/webitel/webitel-go-kit/infra/transport v0.1.2-0.20261215191716-8b277425581a h1:KihSux5X3WvjX/vT+AT0tn4mfar73vc3jh20al0A2cY=
-github.com/webitel/webitel-go-kit/infra/transport v0.1.2-0.20261215191716-8b277425581a/go.mod h1:M4oBifx5AlLhuvGeoimM23qOF+Ny2KfRi5gZjsLMfok=
+github.com/webitel/webitel-go-kit/infra/transport v0.2.0 h1:+uno+AdXqwP76VSJJkLPBoUEww7yKb/XAr3Y7olAU4E=
+github.com/webitel/webitel-go-kit/infra/transport v0.2.0/go.mod h1:HTFl0tFlhZc3kimljmcai9HcZzvq0qceNwySfvNcMbc=
 github.com/webitel/webitel-go-kit/pkg/cache v0.0.0-20261106130513-5e2a34b11df1 h1:DgXqRxYYL9le4Awifnr8/uWd0tUJxUl2vzmfKoTiUW0=
 github.com/webitel/webitel-go-kit/pkg/cache v0.0.0-20261106130513-5e2a34b11df1/go.mod h1:vQAMlrQDmfwc0mZWutQ5yaxcnhgHwaHF2SgdwMrcJuY=
 github.com/webitel/webitel-go-kit/pkg/errors v0.3.0 h1:ILy1whDZ9x981jAfMNH6KJBl04J+PuTd4XjszMyGSAc=
@@ -95,8 +95,8 @@ go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 h1:/CdgE52i1OEPHhsGUqrggYNRaZy4v4YgVenGd52dRBI=
 go.opentelemetry.io/contrib/bridges/otelslog v0.21.0/go.mod h1:9pBdbVbuehIDzxN4accnzzxEUPT8Nq7grbZMo+J1VN4=
-go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0 h1:8tvICD4vSTOOsNrsI4Ljf6C+6UKvpTEH5XY3JMoyPoo=
-go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0/go.mod h1:z9+yiacE0IHRqM4qFfkbt/JYlmYXgss8GY/jXoNuPJI=
+go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0 h1:LxwW/9ctSCv+QkE/cLR7M91ZIkXNMqJtEMi1vCw9U8s=
+go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0/go.mod h1:tOsftB4SslBwwErVEPaenU2RpThXWPIU8DoJHEC4dyw=
 go.opentelemetry.io/otel v1.47.0 h1:j7ALJ/zgkS7Z6aeJW09p8VC9804bC+PpeTfCD4XPnOM=
 go.opentelemetry.io/otel v1.47.0/go.mod h1:8wS9O2qfXrYrzp6hIF/HOYJJf/wIhFPhR2xLuP+iXQU=
 go.opentelemetry.io/otel/log v1.47.0 h1:cOTS1CcLbSQeZKanGJ+0JpF/+t4PELi3O3bbl2lqCcI=
