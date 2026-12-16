@@ -118,7 +118,25 @@ for {
 
 ---
 
-### 3. Distributed Configuration (KV)
+### 3. Select Instances
+
+A `Selector` narrows the instances the calls of a context may go to. `Match`,
+`InstanceID`, `Metadata` and `MinVersion("YY.MM.patch")` keep matching instances;
+`All` chains selectors, `Prefer` takes the first one that keeps anything.
+
+```go
+selector := discovery.All(
+    discovery.MinVersion("26.02.0"),
+    discovery.Prefer(discovery.Metadata("dc", localDC)),
+)
+
+ctx = discovery.ContextWithSelector(ctx, selector)
+ctx = discovery.ContextWithInstance(ctx, instanceID) // narrows the selector above
+```
+
+---
+
+### 4. Distributed Configuration (KV)
 
 ```go
 if kv, ok := provider.(discovery.KVProvider); ok {
