@@ -29,18 +29,19 @@ type Server struct {
 	zone map[string][]string
 }
 
-func New(t testing.TB, zone map[string][]string) *Server {
-	t.Helper()
+func New(tb testing.TB, zone map[string][]string) *Server {
+	tb.Helper()
 
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("dnstest: %v", err)
+		tb.Fatalf("dnstest: %v", err)
 	}
 
 	s := &Server{zone: maps.Clone(zone)}
 	if s.zone == nil {
-		s.zone = map[string][]string{}
+		s.zone = make(map[string][]string)
 	}
+
 	done := make(chan struct{})
 
 	go func() {
@@ -62,8 +63,9 @@ func New(t testing.TB, zone map[string][]string) *Server {
 		}
 	}()
 
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		_ = pc.Close()
+
 		<-done
 	})
 

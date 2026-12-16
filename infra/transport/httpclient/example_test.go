@@ -60,7 +60,11 @@ func ExampleClient() {
 		log.Fatal(err)
 	}
 
-	_, err = client.Get("http://user:pass@169.254.169.254/notify?token=secret")
+	resp, err := client.Get("http://user:pass@169.254.169.254/notify?token=secret")
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+
 	fmt.Println(err)
 	// Output: Get "http://REDACTED:REDACTED@169.254.169.254/notify?token=REDACTED": egress: address not allowed: 169.254.169.254
 }
@@ -81,5 +85,6 @@ func ExampleWithProxy() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
 	_ = resp.Body.Close()
 }

@@ -59,11 +59,11 @@ func errorType(err error) transportconv.ErrorTypeAttr {
 
 // validate rejects settings that x/net would silently ignore.
 func (c ProxyConfig) validate() error {
-	if _, err := parseProxyURL(c.HTTPProxy); err != nil {
+	if err := checkProxyURL(c.HTTPProxy); err != nil {
 		return &proxyError{typ: errorTypeProxyURL, err: fmt.Errorf("http_proxy: %w", err)}
 	}
 
-	if _, err := parseProxyURL(c.HTTPSProxy); err != nil {
+	if err := checkProxyURL(c.HTTPSProxy); err != nil {
 		return &proxyError{typ: errorTypeProxyURL, err: fmt.Errorf("https_proxy: %w", err)}
 	}
 
@@ -74,13 +74,13 @@ func (c ProxyConfig) validate() error {
 	return nil
 }
 
-func parseProxyURL(addr string) (*url.URL, error) {
+func checkProxyURL(addr string) error {
 	if addr == "" {
-		return nil, nil
+		return nil
 	}
 
 	if strings.ContainsAny(addr, " \t\r\n") {
-		return nil, fmt.Errorf("invalid proxy address %q: contains whitespace", redactAddr(addr))
+		return fmt.Errorf("invalid proxy address %q: contains whitespace", redactAddr(addr))
 	}
 
 	u, err := url.Parse(addr)
@@ -91,27 +91,27 @@ func parseProxyURL(addr string) (*url.URL, error) {
 	if err != nil {
 		// url.Error and its inner error can quote the password.
 		if strings.Contains(addr, "@") {
-			return nil, fmt.Errorf("invalid proxy address %q: invalid URL", redactAddr(addr))
+			return fmt.Errorf("invalid proxy address %q: invalid URL", redactAddr(addr))
 		}
 
 		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			err = urlErr.Err
 		}
 
-		return nil, fmt.Errorf("invalid proxy address %q: %w", redactAddr(addr), err)
+		return fmt.Errorf("invalid proxy address %q: %w", redactAddr(addr), err)
 	}
 
 	if u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
-		return nil, fmt.Errorf("invalid proxy address %q: missing host", redactAddr(addr))
+		return fmt.Errorf("invalid proxy address %q: missing host", redactAddr(addr))
 	}
 
 	switch u.Scheme {
 	case "http", "https", "socks5", "socks5h":
 	default:
-		return nil, fmt.Errorf("invalid proxy address %q: unsupported scheme %q", redactAddr(addr), u.Scheme)
+		return fmt.Errorf("invalid proxy address %q: unsupported scheme %q", redactAddr(addr), u.Scheme)
 	}
 
-	return u, nil
+	return nil
 }
 
 func validateNoProxy(list string) error {

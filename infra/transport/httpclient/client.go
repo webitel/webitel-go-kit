@@ -99,8 +99,10 @@ func newClient(cfg Config, opts ...Option) (*Client, func(), error) {
 	var rt http.RoundTripper = t
 
 	stop := func() {}
+
 	if o.proxy != nil {
 		s := startProxySettings(o.proxyLoaded, *o.proxy, o.logger, t.CloseIdleConnections)
+
 		stop = s.stop
 		if d != nil {
 			rt = routeThroughProxy(t, d, s.proxyFor)

@@ -100,6 +100,7 @@ func (s *proxySettings) reread(cfg, last ProxyConfig, every time.Duration, log *
 	defer close(s.done)
 
 	ctx := context.Background()
+
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 

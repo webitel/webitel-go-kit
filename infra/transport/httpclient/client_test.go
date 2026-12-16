@@ -191,6 +191,7 @@ func TestNew_ProxyFileReadOnce(t *testing.T) {
 
 	// New starts the settings that validate loaded, without a second read.
 	writeProxyFile(t, file, "no_proxy: 10.0.0.0/33\n")
+
 	s := startProxySettings(o.proxyLoaded, *o.proxy, testLogger(nil), func() {})
 	defer s.stop()
 
@@ -199,6 +200,7 @@ func TestNew_ProxyFileReadOnce(t *testing.T) {
 
 func TestNew_Proxy(t *testing.T) {
 	var got atomic.Pointer[string]
+
 	proxy := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		u := r.URL.String()
 		got.Store(&u)
@@ -210,6 +212,7 @@ func TestNew_Proxy(t *testing.T) {
 
 	resp, err := c.Get("http://target.test/path")
 	require.NoError(t, err)
+
 	_ = resp.Body.Close()
 
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -222,12 +225,14 @@ func TestNew_ProxyFileClosesIdleConnections(t *testing.T) {
 
 	// Registered first, so it runs after the other cleanups.
 	ignore := goleak.IgnoreCurrent()
+
 	t.Cleanup(func() { goleak.VerifyNone(t, ignore) })
 
 	var opened, closed atomic.Int32
+
 	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	proxy.Config.ConnState = func(_ net.Conn, s http.ConnState) {
-		switch s {
+		switch s { //nolint:exhaustive // only opened and closed conns are counted
 		case http.StateNew:
 			opened.Add(1)
 		case http.StateClosed:
@@ -249,6 +254,7 @@ func TestNew_ProxyFileClosesIdleConnections(t *testing.T) {
 
 		resp, err := c.Get("http://target.test/")
 		require.NoError(t, err)
+
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 	}

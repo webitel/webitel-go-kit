@@ -44,8 +44,8 @@ func (r *proxyRoute) RoundTrip(req *http.Request) (*http.Response, error) {
 func (r *proxyRoute) CloseIdleConnections() { r.next.CloseIdleConnections() }
 
 func (r *proxyRoute) proxyFor(req *http.Request) (*url.URL, error) {
-	chosen, _ := req.Context().Value(routeKey{}).(*atomic.Pointer[string])
-	if chosen != nil {
+	chosen, ok := req.Context().Value(routeKey{}).(*atomic.Pointer[string])
+	if ok {
 		chosen.Store(nil)
 	}
 

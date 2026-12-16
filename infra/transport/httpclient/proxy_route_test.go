@@ -102,6 +102,7 @@ func (p *fakeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n")
 
 	done := make(chan struct{})
+
 	go func() {
 		defer close(done)
 
@@ -111,6 +112,7 @@ func (p *fakeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	_, _ = io.Copy(conn, backend)
 	_ = conn.Close()
+
 	<-done
 }
 
@@ -125,6 +127,7 @@ func (p *fakeProxy) requests() []string {
 // connects returns the number of CONNECT requests the proxy received.
 func (p *fakeProxy) connects() int {
 	n := 0
+
 	for _, r := range p.requests() {
 		if strings.HasPrefix(r, http.MethodConnect+" ") {
 			n++
@@ -215,12 +218,14 @@ func getBodyHost(c *Client, target, host string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
 	req.Host = host
 
 	resp, err := c.Do(req)
 	if err != nil {
 		return "", err
 	}
+
 	b, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 
@@ -294,6 +299,7 @@ func TestProxyRouteDenied(t *testing.T) {
 
 			req, err := http.NewRequest(http.MethodGet, tt.target, nil)
 			require.NoError(t, err)
+
 			req.Host = tt.host
 			req.URL.Opaque = tt.opaque
 
@@ -301,12 +307,14 @@ func TestProxyRouteDenied(t *testing.T) {
 			if resp != nil {
 				_ = resp.Body.Close()
 			}
+
 			require.ErrorIs(t, err, egress.ErrDenied)
 
 			wantURL := tt.wantURL
 			if wantURL == "" {
 				u, err := url.Parse(tt.target)
 				require.NoError(t, err)
+
 				wantURL = u.String()
 			}
 
@@ -397,6 +405,7 @@ func TestProxyRoutePerRequest(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "ok", body)
 	}
+
 	require.Equal(t, 1, e.proxy.connects(), "the second request must reuse the tunnel")
 
 	e.dns.Set("flip.test", "10.0.0.1")
@@ -436,6 +445,7 @@ func TestProxyRouteNoProxy(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "ok", body)
 			}
+
 			assert.Empty(t, e.proxy.requests())
 			assert.NotZero(t, e.dns.Queries())
 		})
@@ -469,7 +479,7 @@ func TestProxyRouteForgetsProxy(t *testing.T) {
 		name  string
 		proxy func(*http.Request) (*url.URL, error)
 	}{
-		{"direct", func(*http.Request) (*url.URL, error) { return nil, nil }},
+		{"direct", func(*http.Request) (*url.URL, error) { return nil, nil }}, //nolint:nilnil // a nil URL means no proxy, as in http.Transport.Proxy
 		{"error", func(*http.Request) (*url.URL, error) { return nil, errors.New("proxy settings") }},
 	}
 	for _, tt := range tests {
@@ -485,6 +495,7 @@ func TestProxyRouteForgetsProxy(t *testing.T) {
 			require.NoError(t, err)
 
 			_, _ = r.proxyFor(req)
+
 			assert.Nil(t, holder.Load())
 		})
 	}
@@ -529,6 +540,7 @@ func TestProxiedTarget(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req, err := http.NewRequest(http.MethodGet, tt.target, nil)
 			require.NoError(t, err)
+
 			req.Host = tt.host
 			req.URL.Opaque = tt.opaque
 

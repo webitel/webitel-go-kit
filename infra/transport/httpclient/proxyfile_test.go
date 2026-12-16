@@ -22,6 +22,7 @@ func TestProxyFor(t *testing.T) {
 		HTTPProxy: "http://proxy:3128",
 		NoProxy:   "exact.host, .corp.example.com, 10.0.0.0/8",
 	}
+
 	tests := []struct {
 		name   string
 		cfg    ProxyConfig
@@ -42,6 +43,7 @@ func TestProxyFor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s, err := newProxySettings(tt.cfg, testLogger(nil), func() {})
 			require.NoError(t, err)
+
 			defer s.stop()
 
 			assert.Equal(t, tt.want, proxyOf(t, s, tt.target))
@@ -55,6 +57,7 @@ func TestProxyFor_CGI(t *testing.T) {
 
 	s, err := newProxySettings(ProxyConfig{HTTPProxy: "http://proxy:3128"}, testLogger(nil), func() {})
 	require.NoError(t, err)
+
 	defer s.stop()
 
 	assert.Equal(t, "http://proxy:3128", proxyOf(t, s, "http://example.test/"))
@@ -62,6 +65,7 @@ func TestProxyFor_CGI(t *testing.T) {
 
 func TestProxyFile(t *testing.T) {
 	fields := ProxyConfig{HTTPProxy: "http://field-a:3128", HTTPSProxy: "http://field-b:3128", NoProxy: "direct.test"}
+
 	tests := []struct {
 		name      string
 		content   *string // nil leaves the file missing
@@ -88,6 +92,7 @@ func TestProxyFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := fields
+
 			cfg.File = filepath.Join(t.TempDir(), "proxy.yaml")
 			if tt.content != nil {
 				writeProxyFile(t, cfg.File, *tt.content)
@@ -102,7 +107,9 @@ func TestProxyFile(t *testing.T) {
 
 				return
 			}
+
 			require.NoError(t, err)
+
 			defer s.stop()
 
 			assert.Equal(t, tt.want, proxyOf(t, s, tt.target))
@@ -118,8 +125,10 @@ func TestProxyFileReload(t *testing.T) {
 	writeProxyFile(t, file, "http_proxy: http://a:3128\n")
 
 	var changes atomic.Int32
+
 	s, err := newProxySettings(ProxyConfig{File: file}, testLogger(nil), func() { changes.Add(1) })
 	require.NoError(t, err)
+
 	defer s.stop()
 
 	writeProxyFile(t, file, "http_proxy: http://b:3128\n")
@@ -180,6 +189,7 @@ func TestProxyFileRedacts(t *testing.T) {
 
 		s, err := newProxySettings(ProxyConfig{File: file}, testLogger(rec), func() {})
 		require.NoError(t, err)
+
 		defer s.stop()
 
 		writeProxyFile(t, file, bad)
@@ -192,6 +202,7 @@ func TestProxyFileRedacts(t *testing.T) {
 		assert.Equal(t, file, recordAttr(r, "file.path").AsString())
 		assert.Equal(t, "invalid_no_proxy", recordAttr(r, "error.type").AsString())
 		assert.NotContains(t, r.Body().String(), "secret")
+
 		for _, kv := range r.Attributes() {
 			assert.NotContains(t, kv.Value.String(), "secret", kv.Key)
 			assert.NotContains(t, kv.Value.String(), "p:3128", kv.Key)
@@ -219,6 +230,7 @@ func TestProxyFileEvents(t *testing.T) {
 
 			s, err := newProxySettings(ProxyConfig{File: file}, testLogger(rec), func() {})
 			require.NoError(t, err)
+
 			defer s.stop()
 
 			if tt.errorType == "read" {
@@ -226,6 +238,7 @@ func TestProxyFileEvents(t *testing.T) {
 			} else {
 				writeProxyFile(t, file, tt.content)
 			}
+
 			require.Eventually(t, func() bool {
 				return len(eventRecords(rec, "webitel.transport.proxy.reload.failed")) > 0
 			}, 5*time.Second, 5*time.Millisecond)
@@ -240,10 +253,12 @@ func TestProxyFileEvents(t *testing.T) {
 		setProxyRefresh(t, 10*time.Millisecond)
 		file := filepath.Join(t.TempDir(), "proxy.yaml")
 		writeProxyFile(t, file, "http_proxy: http://a:3128\n")
+
 		rec := logtest.NewRecorder()
 
 		s, err := newProxySettings(ProxyConfig{File: file}, testLogger(rec), func() {})
 		require.NoError(t, err)
+
 		defer s.stop()
 
 		time.Sleep(50 * time.Millisecond)
@@ -275,6 +290,7 @@ func testLogger(rec *logtest.Recorder) *logging.Logger {
 // eventRecords returns the records of rec with the event name.
 func eventRecords(rec *logtest.Recorder, name string) []logtest.Record {
 	var out []logtest.Record
+
 	for _, r := range rec.Records() {
 		if r.EventName() == name {
 			out = append(out, r)
@@ -304,6 +320,7 @@ func proxyOf(t *testing.T, s *proxySettings, target string) string {
 
 	u, err := s.proxyFor(req)
 	require.NoError(t, err)
+
 	if u == nil {
 		return ""
 	}
@@ -325,6 +342,7 @@ func setProxyRefresh(t *testing.T, d time.Duration) {
 
 	old := proxyRefresh
 	proxyRefresh = d
+
 	t.Cleanup(func() { proxyRefresh = old })
 }
 

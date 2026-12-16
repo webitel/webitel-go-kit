@@ -22,6 +22,7 @@ func restoreDefaultTransport(t *testing.T) *http.Transport {
 	require.True(t, ok)
 
 	proxy := tr.Proxy
+
 	t.Cleanup(func() {
 		http.DefaultTransport = rt
 		tr.Proxy = proxy
@@ -33,6 +34,7 @@ func restoreDefaultTransport(t *testing.T) *http.Transport {
 
 func TestHookDefaultTransport(t *testing.T) {
 	var got atomic.Pointer[string]
+
 	proxy := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		u := r.URL.String()
 		got.Store(&u)
@@ -54,17 +56,19 @@ func TestHookDefaultTransport(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Registered first, so it runs after the other cleanups.
 			ignore := goleak.IgnoreCurrent()
+
 			t.Cleanup(func() { goleak.VerifyNone(t, ignore) })
 
 			restoreDefaultTransport(t)
 			got.Store(nil)
 
-			stop, err := hookDefaultTransport(tt.cfg, nil)
+			stop, err := hookDefault(tt.cfg, nil)
 			require.NoError(t, err)
 			t.Cleanup(stop)
 
 			resp, err := http.Get("http://a.test/path")
 			require.NoError(t, err)
+
 			_ = resp.Body.Close()
 
 			assert.Equal(t, http.StatusOK, resp.StatusCode)

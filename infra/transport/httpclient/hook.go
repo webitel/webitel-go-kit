@@ -8,12 +8,12 @@ import (
 )
 
 func HookDefaultTransport(cfg ProxyConfig, l *logging.Logger) error {
-	_, err := hookDefaultTransport(cfg, l)
+	_, err := hookDefault(cfg, l)
 
 	return err
 }
 
-func hookDefaultTransport(cfg ProxyConfig, l *logging.Logger) (func(), error) {
+func hookDefault(cfg ProxyConfig, l *logging.Logger) (func(), error) {
 	t, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, fmt.Errorf("httpclient: http.DefaultTransport is %T, not *http.Transport", http.DefaultTransport)

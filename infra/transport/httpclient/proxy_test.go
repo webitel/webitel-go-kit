@@ -65,8 +65,10 @@ func TestProxyConfigValidate(t *testing.T) {
 
 				return
 			}
+
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
+
 			for _, s := range tt.errOmits {
 				assert.NotContains(t, err.Error(), s)
 			}
