@@ -1,12 +1,11 @@
 package ratelimit
 
 import (
-	// "net"
+	"encoding/json"
 	"net/http"
 	"strconv"
 
-	"github.com/webitel/webitel-go-kit/infra/errors"
-	"google.golang.org/protobuf/encoding/protojson"
+	"github.com/webitel/webitel-go-kit/pkg/errors"
 )
 
 // // HttpAddress [Value]
@@ -107,29 +106,25 @@ func HttpWriteStatus(w http.ResponseWriter, res *Status) (ok bool) {
 	return true
 }
 
-func HttpWriteError(w http.ResponseWriter, err error) {
+type httpError struct {
+	Code    int    `json:"code"`
+	Status  string `json:"status,omitempty"`
+	Message string `json:"message,omitempty"`
+}
 
+// HttpWriteError hides the message of an error without a 4xx code behind a generic 500.
+func HttpWriteError(w http.ResponseWriter, err error) { //nolint:revive // exported before the linter, renaming breaks callers
 	const mediatype = "application/json; charset=utf-8"
-	codec := protojson.MarshalOptions{
-		Multiline:         true,
-		Indent:            "  ",
-		AllowPartial:      true,
-		UseProtoNames:     true,
-		UseEnumNumbers:    false,
-		EmitUnpopulated:   false,
-		EmitDefaultValues: false,
-		Resolver:          nil,
+
+	body := httpError{Code: http.StatusInternalServerError, Message: http.StatusText(http.StatusInternalServerError)}
+	if code := errors.HTTPStatusFromCode(errors.Code(err)); code < http.StatusInternalServerError {
+		body = httpError{Code: code, Status: errors.ID(err), Message: err.Error()}
 	}
 
-	res, _ := errors.FromError(err)
-	data, err := codec.Marshal(res.Proto())
-	if err != nil {
-		HttpWriteError(w, err)
-		return
-	}
+	data, _ := json.MarshalIndent(body, "", "  ")
 
 	w.Header().Set("Content-Type", mediatype)
-	w.WriteHeader(int(res.Code))
+	w.WriteHeader(body.Code)
 
 	_, _ = w.Write(data)
 }
