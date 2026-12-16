@@ -114,3 +114,69 @@ func ClientCredentials(p certprovider.Provider, identity bool) (credentials.Tran
 
 	return creds, nil
 }
+
+var systemCertPool = x509.SystemCertPool
+
+func HTTPClientConfig(p certprovider.Provider, hasCA bool) *tls.Config {
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetClientCertificate: func(cri *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			km, err := p.KeyMaterial(cri.Context())
+			if err != nil {
+				return nil, fmt.Errorf("tlsconfig: get key material: %w", err)
+			}
+			if len(km.Certs) == 0 {
+				return &tls.Certificate{}, nil
+			}
+			return &km.Certs[0], nil
+		},
+	}
+	if !hasCA {
+		return cfg
+	}
+
+	system, err := systemCertPool()
+	if err != nil {
+		system = x509.NewCertPool()
+	}
+	// VerifyConnection, not RootCAs: RootCAs is read once, the CA of p changes.
+	cfg.InsecureSkipVerify = true
+	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return &tls.CertificateVerificationError{
+				UnverifiedCertificates: cs.PeerCertificates,
+				Err:                    errors.New("tlsconfig: server sent no certificate"),
+			}
+		}
+		if cs.ServerName == "" {
+			return &tls.CertificateVerificationError{
+				UnverifiedCertificates: cs.PeerCertificates,
+				Err:                    errors.New("tlsconfig: server name is required to verify against the CA; use a host name, not an IP address"),
+			}
+		}
+		km, err := p.KeyMaterial(context.Background())
+		if err != nil {
+			return fmt.Errorf("tlsconfig: get key material: %w", err)
+		}
+		intermediates := x509.NewCertPool()
+		for _, c := range cs.PeerCertificates[1:] {
+			intermediates.AddCert(c)
+		}
+		opts := x509.VerifyOptions{
+			DNSName:       cs.ServerName,
+			Roots:         km.Roots,
+			Intermediates: intermediates,
+			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}
+		_, err = cs.PeerCertificates[0].Verify(opts)
+		if err == nil {
+			return nil
+		}
+		opts.Roots = system
+		if _, sysErr := cs.PeerCertificates[0].Verify(opts); sysErr == nil {
+			return nil
+		}
+		return &tls.CertificateVerificationError{UnverifiedCertificates: cs.PeerCertificates, Err: err}
+	}
+	return cfg
+}

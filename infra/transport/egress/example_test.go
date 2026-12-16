@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 
 	"github.com/webitel/webitel-go-kit/infra/transport/egress"
 )
 
 func ExamplePolicy_Control() {
 	p := egress.Policy{
-		Allow: []netip.Prefix{netip.MustParsePrefix("10.0.5.0/24")},
+		Allow: []string{"10.0.5.0/24"},
 		Ports: []uint16{443},
 	}
 

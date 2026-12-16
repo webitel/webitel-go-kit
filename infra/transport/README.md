@@ -1,10 +1,10 @@
 # Webitel Transport
 
-gRPC transport for Webitel services: a server with the shared defaults
-(`grpcserver`), a client with discovery, retries and error conversion
+Transport for Webitel services: a gRPC server with the shared defaults
+(`grpcserver`), a gRPC client with discovery, retries and error conversion
 (`grpcclient`), an in-memory test server (`grpcserver/grpcservertest`), the
-endpoint helpers used by service discovery (`endpoint`) and an egress policy for
-connections to tenant addresses (`egress`).
+endpoint helpers used by service discovery (`endpoint`), an egress policy for
+connections to tenant addresses (`egress`) and an HTTP client (`httpclient`).
 
 ```bash
 go get github.com/webitel/webitel-go-kit/infra/transport
@@ -127,12 +127,45 @@ conn, err := grpcclient.Dial(tenantTarget, grpcclient.Config{},
 )
 ```
 
-In an HTTP client, put `Policy.Control` into the dialer and leave `Proxy` nil:
+`Allow` keeps addresses, prefixes and host names reachable; a host name is
+trusted with whatever it resolves to:
 
 ```go
-d := &net.Dialer{Timeout: 10 * time.Second, ControlContext: policy.Control}
-client := &http.Client{Transport: &http.Transport{DialContext: d.DialContext}}
+egress.Policy{Allow: []string{"10.20.0.0/16", "crm.corp.example", ".hooks.example"}}
 ```
+
+## HTTP client
+
+`httpclient.New` returns a client with timeouts, a response size limit,
+redirect rules, TLS from PEM files and OpenTelemetry. Its errors carry the URL
+without query values and passwords; an SDK that takes an `*http.Client` gets
+`client.Client`.
+
+```go
+client, err := httpclient.New(httpclient.Config{
+	TLS: httpclient.TLS{CA: "/certs/ca.pem", Cert: "/certs/tls.crt", Key: "/certs/tls.key"},
+}, httpclient.WithInternalTargets())
+```
+
+For a URL from tenant data the egress policy checks every dialed address,
+redirects included, the response is limited to 32 MiB and no trace context is
+sent:
+
+```go
+client, err := httpclient.New(httpclient.Config{},
+	httpclient.WithEgressPolicy(egress.Policy{Ports: []uint16{443}}),
+)
+```
+
+| Option | Default |
+|---|---|
+| `Config.DialTimeout`, `Config.TLSHandshakeTimeout` | 10s |
+| `Config.ResponseHeaderTimeout` | 30s |
+| `Config.IdleConnTimeout` | 90s |
+| `WithMaxResponseBytes` | 32 MiB with a policy, none otherwise |
+| `WithRedirects` | 5 |
+| `WithSensitiveHeaders` | none |
+| `WithRetry` | off; a zero `RetryPolicy` retries idempotent methods on 429 and 502–504, 3 attempts |
 
 ## Testing services
 
