@@ -5,7 +5,7 @@ go 1.25.5
 require (
 	github.com/hashicorp/consul/api v1.33.2
 	github.com/stretchr/testify v1.12.1
-	github.com/webitel/webitel-go-kit/infra/discovery v0.0.0-20261215190631-7e21c4831694
+	github.com/webitel/webitel-go-kit/infra/discovery v0.1.0
 	github.com/webitel/webitel-go-kit/infra/health v0.3.0
 	github.com/webitel/webitel-go-kit/infra/health/fx v0.2.0
 	go.uber.org/fx v1.24.0

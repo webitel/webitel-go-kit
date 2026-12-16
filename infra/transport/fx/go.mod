@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/hashicorp/consul/api v1.33.2
 	github.com/stretchr/testify v1.12.1
-	github.com/webitel/webitel-go-kit/infra/discovery v0.0.0-20261215190639-470693e14892
+	github.com/webitel/webitel-go-kit/infra/discovery v0.1.0
 	github.com/webitel/webitel-go-kit/infra/discovery/fx v0.1.1-0.20261215190639-470693e14892
 	github.com/webitel/webitel-go-kit/infra/health v0.4.0
 	github.com/webitel/webitel-go-kit/infra/health/fx v0.2.0
@@ -47,8 +47,8 @@ require (
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.8.1 // indirect
-	github.com/webitel/webitel-go-kit/infra/otel v0.7.2-0.20261211143839-6e75a8ee3372 // indirect
-	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261215190447-08efccb7e745 // indirect
+	github.com/webitel/webitel-go-kit/infra/otel v0.8.0 // indirect
+	github.com/webitel/webitel-go-kit/pkg/errors v0.3.0 // indirect
 	github.com/webitel/webitel-go-kit/pkg/hostaddr v0.1.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 // indirect
