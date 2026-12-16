@@ -188,7 +188,10 @@ func (c *Client) multiDCService(ctx context.Context, service string, index uint6
 		return nil, 0, err
 	}
 
-	var instances []*discovery.ServiceInstance
+	var (
+		instances []*discovery.ServiceInstance
+		lastIndex uint64
+	)
 	for _, dc := range dcs {
 		opts.Datacenter = dc
 
@@ -201,12 +204,19 @@ func (c *Client) multiDCService(ctx context.Context, service string, index uint6
 		for _, in := range inst {
 			if in.Metadata == nil {
 				in.Metadata = make(map[string]string, 1)
-				in.Metadata["dc"] = dc
 			}
+			in.Metadata["dc"] = dc
 
 			instances = append(instances, in)
+		}
+		if len(inst) > 0 {
 			opts.WaitIndex = m.LastIndex
 		}
+		lastIndex = m.LastIndex
+	}
+
+	if len(instances) == 0 {
+		return nil, lastIndex, nil
 	}
 
 	return instances, opts.WaitIndex, nil
@@ -282,10 +292,11 @@ func (c *Client) buildRegistration(svc *discovery.ServiceInstance) (*api.AgentSe
 		}
 	}
 
-	tags := append([]string{fmt.Sprintf("version=%s", svc.Version)}, c.tags...)
-	if len(c.tags) > 0 {
-		tags = append(tags, c.tags...)
+	tags := make([]string, 0, len(c.tags)+1)
+	if svc.Version != "" {
+		tags = append(tags, "version="+svc.Version)
 	}
+	tags = append(tags, c.tags...)
 
 	//[A]gent [S]ervice [R]egistration
 	asr := new(api.AgentServiceRegistration)
@@ -293,7 +304,7 @@ func (c *Client) buildRegistration(svc *discovery.ServiceInstance) (*api.AgentSe
 		asr.ID = svc.Id
 		asr.Name = svc.Name
 		asr.Meta = svc.Metadata
-		asr.Tags = c.tags
+		asr.Tags = tags
 		asr.TaggedAddresses = addresses
 	}
 

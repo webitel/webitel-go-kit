@@ -10,6 +10,9 @@ connections to tenant addresses (`egress`) and an HTTP client (`httpclient`).
 go get github.com/webitel/webitel-go-kit/infra/transport
 ```
 
+To start and stop the server and the client connections with fx, see
+[`infra/transport/fx`](fx/README.md).
+
 ## gRPC server
 
 `grpcserver.Server` serves with TLS from reloaded PEM files, OpenTelemetry,
