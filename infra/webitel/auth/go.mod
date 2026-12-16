@@ -6,10 +6,10 @@ require (
 	buf.build/gen/go/webitel/webitel-go/grpc/go v1.6.2-20260528093848-00aedb783a79.1
 	buf.build/gen/go/webitel/webitel-go/protocolbuffers/go v1.36.12-20260528093848-00aedb783a79.1
 	github.com/stretchr/testify v1.12.1
-	github.com/webitel/webitel-go-kit/infra/discovery v0.0.0-20261215190639-470693e14892
+	github.com/webitel/webitel-go-kit/infra/discovery v0.1.0
 	github.com/webitel/webitel-go-kit/infra/transport v0.1.2-0.20261215191716-8b277425581a
 	github.com/webitel/webitel-go-kit/pkg/cache v0.0.0-20261106130513-5e2a34b11df1
-	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261215190447-08efccb7e745
+	github.com/webitel/webitel-go-kit/pkg/errors v0.3.0
 	github.com/webitel/webitel-go-kit/pkg/logging v0.1.1
 	go.uber.org/goleak v1.3.0
 	google.golang.org/grpc v1.84.0
@@ -26,7 +26,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/redis/go-redis/v9 v9.18.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.8.1 // indirect
-	github.com/webitel/webitel-go-kit/infra/otel v0.7.2-0.20261211143839-6e75a8ee3372 // indirect
+	github.com/webitel/webitel-go-kit/infra/otel v0.8.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 // indirect
 	go.opentelemetry.io/otel v1.47.0 // indirect

@@ -28,8 +28,8 @@ github.com/redis/go-redis/v9 v9.18.0 h1:pMkxYPkEbMPwRdenAzUNyFNrDgHx9U+DrBabWNfS
 github.com/redis/go-redis/v9 v9.18.0/go.mod h1:k3ufPphLU5YXwNTUcCRXGxUoF1fqxnhFQmscfkCoDA0=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261215190447-08efccb7e745 h1:rYvtvXMeV64YLoSdebsw6ul2Y1BVB1AJU617L9rXnCE=
-github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261215190447-08efccb7e745/go.mod h1:PWJiCThg0PDOfA1RuIjt3IJqDsXTcQVwuORSAnRpHfE=
+github.com/webitel/webitel-go-kit/pkg/errors v0.3.0 h1:ILy1whDZ9x981jAfMNH6KJBl04J+PuTd4XjszMyGSAc=
+github.com/webitel/webitel-go-kit/pkg/errors v0.3.0/go.mod h1:PWJiCThg0PDOfA1RuIjt3IJqDsXTcQVwuORSAnRpHfE=
 github.com/zeebo/xxh3 v1.0.2 h1:xZmwmqxHZA8AI603jOQ0tMqmBr9lPeFwGg6d+xy9DC0=
 github.com/zeebo/xxh3 v1.0.2/go.mod h1:5NWz9Sef7zIDm2JHfFlcQvNekmcEl9ekUZQQKCYaDcA=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=

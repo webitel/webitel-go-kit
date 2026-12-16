@@ -7,10 +7,10 @@ require (
 	buf.build/go/protovalidate v1.4.1
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4
 	github.com/stretchr/testify v1.12.1
-	github.com/webitel/webitel-go-kit/infra/discovery v0.0.0-20261215190639-470693e14892
+	github.com/webitel/webitel-go-kit/infra/discovery v0.1.0
 	github.com/webitel/webitel-go-kit/infra/health v0.4.0
-	github.com/webitel/webitel-go-kit/infra/otel v0.7.2-0.20261211143839-6e75a8ee3372
-	github.com/webitel/webitel-go-kit/pkg/errors v0.2.1-0.20261215190447-08efccb7e745
+	github.com/webitel/webitel-go-kit/infra/otel v0.8.0
+	github.com/webitel/webitel-go-kit/pkg/errors v0.3.0
 	github.com/webitel/webitel-go-kit/pkg/hostaddr v0.1.0
 	github.com/webitel/webitel-go-kit/pkg/logging v0.1.1
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
