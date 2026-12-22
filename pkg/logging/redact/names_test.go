@@ -16,22 +16,22 @@ func TestIsSecret(t *testing.T) {
 		"Proxy-Authorization", "cookie", "Set-Cookie", "jwt", "totp", "pass", "pkey",
 		strings.Repeat("long_", 50) + "token",
 	} {
-		assert.True(t, isSecret(normalizeName(name)), name)
+		assert.True(t, nameIsSecret(normalizeName(nil, name)), name)
 	}
 
 	for _, name := range []string{
 		"", "token_type", "tokens", "code", "sig", "key", "bypass", "compass", "cookies", "name", "token.id",
 	} {
-		assert.False(t, isSecret(normalizeName(name)), name)
+		assert.False(t, nameIsSecret(normalizeName(nil, name)), name)
 	}
 }
 
 func TestIsPassword(t *testing.T) {
 	for _, name := range []string{"password", "smtp_password", "passwd", "pwd", "passphrase", "pass"} {
-		assert.True(t, isPassword(normalizeName(name)), name)
+		assert.True(t, nameIsPassword(normalizeName(nil, name)), name)
 	}
 
 	for _, name := range []string{"token", "secret", "totp", "authorization"} {
-		assert.False(t, isPassword(normalizeName(name)), name)
+		assert.False(t, nameIsPassword(normalizeName(nil, name)), name)
 	}
 }

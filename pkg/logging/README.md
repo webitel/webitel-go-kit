@@ -77,6 +77,8 @@ log.DebugCtx(ctx, "query", logging.Str("args", redact.ArgsText(`1:"bob@example.c
 
 Fields named like secrets (`token`, `password`, `authorization`, see `redact/names.go`) are hidden without a tag or a key. Numbers stay, so a phone in a numeric field is visible.
 
+`redact.String` hides secrets in any text: JSON fields with these names, passwords and tokens in URLs, passwords in PostgreSQL and MySQL connection strings, JWTs, `Bearer` and `Basic` credentials.
+
 ## Compatibility surface
 
 `Slog()` returns a `*slog.Logger` over the same handler for third-party code and `slog.SetDefault`. Its `...any` arguments go through otelslog reflection and are not redacted by this package.

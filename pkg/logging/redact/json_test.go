@@ -60,7 +60,7 @@ func TestJSON(t *testing.T) {
 		"list at the top":        {`[{"name":"Ivan"},1,"x",{"name":"Olha"}]`, `[{"name":"str(4)"},1,"x",{"name":"str(4)"}]`},
 		"several documents":      {`{"name":"Ivan"}{"name":"Olha"} {"token":"a"}`, `{"name":"str(4)"}{"name":"str(4)"} {"token":"***"}`},
 		"text around":            {`got { {"name":"Ivan"} in 5s, "name":1`, `got { {"name":"str(4)"} in 5s, "name":1`},
-		"JSON in a string":       {`{"body":"{\"name\":\"Ivan\"}"}`, `{"body":"{\"name\":\"Ivan\"}"}`},
+		"JSON in a string":       {`{"body":"{\"name\":\"Ivan\"}"}`, `{"body":"{\"name\":\"str(4)\"}"}`},
 		"malformed value of key": {`{"name":'Ivan',"n":1}`, `{"name":"***`},
 		"malformed below a key":  {`{"variables":{"a":"b" "Ivan"},"n":1}`, `{"variables":{"a":"str(1)" "***`},
 		"cut escape":             {`{"name":"Ivan\`, `{"name":"***`},

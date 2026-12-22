@@ -207,7 +207,7 @@ func TestStruct(t *testing.T) {
 			`{"contact":{"destination":"","type":{"id":0,"name":""}},"description":"str(4)"}`,
 		},
 		"own marshaler with a cycle": {cyclic, `{"name":"str(4)"}`},
-		"HTML characters":            {testType{Name: "<b>"}, `{"id":0,"name":"\u003cb\u003e"}`},
+		"HTML characters":            {testType{Name: "<b>"}, `{"id":0,"name":"<b>"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tt.want, Struct(tt.in).String())
@@ -288,4 +288,19 @@ func BenchmarkStruct(b *testing.B) {
 			}
 		})
 	})
+}
+
+type (
+	testTree map[string]testTree
+	testList []testList
+)
+
+func TestStruct_RecursiveType(t *testing.T) {
+	v := struct {
+		Name string `redact:"pii"`
+		Tree testTree
+		List testList
+	}{"Ivan", testTree{"a": {"b": nil}}, testList{{}, nil}}
+
+	assert.Equal(t, `{"Name":"str(4)","Tree":{"a":{"b":null}},"List":[[],null]}`, Struct(v).String())
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"regexp"
+	"strings"
 	"sync"
 	"unicode/utf8"
 )
@@ -42,4 +43,14 @@ func secretTag(secret string) string {
 	mac.Write([]byte(secret))
 
 	return hidden + hex.EncodeToString(mac.Sum(nil)[:tagBytes])
+}
+
+// namedSecretTag is [secretTag] that keeps the scheme of an Authorization header.
+func namedSecretTag(secret string) string {
+	scheme, value, ok := strings.Cut(secret, " ")
+	if ok && (strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
+		return scheme + " " + secretTag(strings.TrimLeft(value, " "))
+	}
+
+	return secretTag(secret)
 }

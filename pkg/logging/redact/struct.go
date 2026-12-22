@@ -10,22 +10,45 @@ import (
 
 const structTag = "redact"
 
+// maxElemDepth ends the search for a struct in a type that refers to itself, such as type T []T.
+const maxElemDepth = 16
+
 // Struct returns v as JSON with fields tagged `redact:"pii"` reduced to their form
 // and fields tagged `redact:"secret"` hidden. A tag covers everything below its field
 // and all fields with the same JSON name.
 // v must not change until the record is written.
 func Struct(v any) Lazy {
 	return func() string {
-		data, err := json.Marshal(v)
+		out, err := masker{}.document(v, jsonKeep)
 		if err != nil {
-			return fmt.Sprintf("redact: cannot marshal %T: %T", v, err) // err may quote the value
+			return err.Error()
 		}
 
-		w := tagWalker{names: make(map[string]jsonMode)}
-		w.walk(reflect.ValueOf(v), jsonKeep)
-
-		return maskJSON(string(data), w.names)
+		return out
 	}
+}
+
+// marshal returns v as JSON and the names of its tagged fields.
+func marshal(v any) (data string, names map[string]jsonMode, err error) {
+	defer func() {
+		if recover() != nil {
+			err = fmt.Errorf("redact: cannot marshal %T: panic", v)
+		}
+	}()
+
+	var raw strings.Builder
+
+	e := json.NewEncoder(&raw)
+	e.SetEscapeHTML(false)
+
+	if err := e.Encode(v); err != nil {
+		return "", nil, fmt.Errorf("redact: cannot marshal %T: %T", v, err) // err may quote the value
+	}
+
+	w := tagWalker{names: make(map[string]jsonMode)}
+	w.walk(reflect.ValueOf(v), jsonKeep)
+
+	return strings.TrimSuffix(raw.String(), "\n"), w.names, nil
 }
 
 type structField struct {
@@ -69,7 +92,7 @@ func fieldsOf(t reflect.Type) []structField {
 
 		fields = append(fields, structField{
 			index:  i,
-			name:   normalizeName(name),
+			name:   string(normalizeName(nil, name)),
 			mode:   tagMode(f.Tag),
 			inline: inline,
 			nested: canHoldTags(f.Type),
@@ -102,7 +125,7 @@ func indirect(t reflect.Type) reflect.Type {
 
 // canHoldTags reports whether a value of t may contain a struct.
 func canHoldTags(t reflect.Type) bool {
-	for {
+	for range maxElemDepth {
 		switch t.Kind() { //nolint:exhaustive // other kinds hold no structs
 		case reflect.Struct, reflect.Interface:
 			return true
@@ -112,6 +135,8 @@ func canHoldTags(t reflect.Type) bool {
 			return false
 		}
 	}
+
+	return true
 }
 
 // tagWalker collects the names of tagged fields.
