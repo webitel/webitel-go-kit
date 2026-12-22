@@ -79,6 +79,21 @@ Fields named like secrets (`token`, `password`, `authorization`, see `redact/nam
 
 `redact.String` hides secrets in any text: JSON fields with these names, passwords and tokens in URLs, passwords in PostgreSQL and MySQL connection strings, JWTs, `Bearer` and `Basic` credentials.
 
+### Wrapping another logger
+
+`redact.Scope` masks every message and field of a logger, and the values that become known at run time:
+
+```go
+var scope redact.Scope
+scope.Hide(redact.ClassSecret, password)
+
+call := scope.Child() // for a derived logger: hides also what scope hides
+call.Text("login with " + password)     // login with ***56d976
+call.Attr("headers", req.Header)        // {"Authorization":["Bearer ***"]}
+```
+
+`Policy.Off` turns off the masking by field name and format in a scope. Values given to `Hide` and tagged fields stay hidden.
+
 ## Compatibility surface
 
 `Slog()` returns a `*slog.Logger` over the same handler for third-party code and `slog.SetDefault`. Its `...any` arguments go through otelslog reflection and are not redacted by this package.

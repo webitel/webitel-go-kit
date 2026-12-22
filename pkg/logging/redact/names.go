@@ -32,6 +32,11 @@ func normalizeName(dst []byte, name string) []byte {
 	return dst
 }
 
+// IsSecretName reports whether values under name are hidden.
+func IsSecretName(name string) bool {
+	return nameIsSecret(normalizeName(nil, name))
+}
+
 // nameIsPassword reports whether even a number under the normalized name is a secret.
 func nameIsPassword(name []byte) bool {
 	return string(name) == "pass" || hasAnySuffix(name, passwordSuffixes)
