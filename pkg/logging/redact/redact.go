@@ -75,6 +75,9 @@ type Policy struct {
 	Salt []byte
 	// SecretMode selects how ClassSecret values are rendered.
 	SecretMode Mode
+	// Off turns off the rules by name and format in [Scope].
+	// Values given to [Scope.Hide] and tagged fields stay hidden.
+	Off bool
 }
 
 var (

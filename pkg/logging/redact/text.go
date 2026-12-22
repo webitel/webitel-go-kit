@@ -19,13 +19,30 @@ const maxNesting = 8
 type masker struct {
 	names   map[string]jsonMode // by normalized name, added to the secret ones
 	nesting int
+	scope   *Scope // nil outside of a scope
+	off     bool   // no rules by name and format
 }
 
 func (m masker) text(s string) string {
+	if m.off && len(m.names) == 0 && !m.scope.active() {
+		return s
+	}
+
 	if strings.IndexByte(s, '{') >= 0 || strings.Contains(s, `["`) {
 		s = m.embedded(s)
 	}
 
+	s = m.scope.hideIn(s) // before the rules can change a part of a hidden value
+
+	if !m.off {
+		s = maskKnown(s)
+	}
+
+	return s
+}
+
+// maskKnown hides secrets in URLs and in known formats.
+func maskKnown(s string) string {
 	if strings.Contains(s, "://") || strings.IndexByte(s, '?') >= 0 && strings.IndexByte(s, '/') >= 0 {
 		s = maskURLs(s)
 	}
@@ -45,7 +62,7 @@ func (m masker) value(mode jsonMode, s string) string {
 	case jsonSecret:
 		return namedSecretTag(s)
 	case jsonShape:
-		return shape(s)
+		return m.scope.hideIn(shape(s))
 	case jsonKeep:
 	}
 

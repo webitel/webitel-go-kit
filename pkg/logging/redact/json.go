@@ -155,10 +155,15 @@ func (j *jsonMasker) mask(start int, mode jsonMode) int {
 			}
 
 			j.replaceString(at, last, tok, j.value(mode, tok))
-		case json.Number:
-			if mode == jsonPassword {
-				j.replace(at, last, `"`+hidden+`"`)
+		default: // a number, true, false or null
+			old := j.src[at:last]
+			text := j.scope.hideIn(old)
+
+			if _, ok := tok.(json.Number); ok && mode == jsonPassword {
+				text = hidden
 			}
+
+			j.replaceString(at, last, old, text)
 		}
 
 		if len(stack) == 1 {
@@ -244,6 +249,8 @@ func (m masker) modeOf(key string) jsonMode {
 	name := normalizeName(buf[:0], key)
 
 	switch {
+	case m.off:
+		return m.names[string(name)]
 	case nameIsPassword(name):
 		return jsonPassword
 	case nameIsSecret(name):
