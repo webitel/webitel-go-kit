@@ -51,17 +51,31 @@ Without a policy or a salt, PII values are dropped and one warning goes to stder
 
 ### Personal data in bodies and SQL
 
-`redact.JSON` shows the form of the listed fields of a body, `redact.ArgsText` of the strings in printed SQL arguments:
+Tag the fields of a struct and log it with `redact.Struct`:
+
+```go
+type Member struct {
+	ID        int64             `json:"id"`
+	Name      string            `json:"name" redact:"pii"`
+	Phone     string            `json:"phone" redact:"pii"`
+	Pin       int               `json:"pin" redact:"secret"`
+	Variables map[string]string `json:"variables" redact:"pii"`
+}
+
+log.DebugCtx(ctx, "publish", logging.Any("body", redact.Struct(member)))
+// {"id":5501,"name":"str(4)","phone":"38******4567","pin":"***","variables":{"city":"str(4)"}}
+```
+
+For a raw body list the fields in `redact.JSON`, for printed SQL arguments use `redact.ArgsText`:
 
 ```go
 log.DebugCtx(ctx, "received", logging.Any("body", redact.JSON(body, "name", "phone", "variables")))
-// {"id":5501,"name":"str(4)","phone":"38******4567","variables":{"city":"str(4)"}}
 
 log.DebugCtx(ctx, "query", logging.Str("args", redact.ArgsText(`1:"bob@example.com" 2:5`)))
 // 1:"***@example.com" 2:5
 ```
 
-Fields named like secrets (`token`, `password`, `authorization`, see `redact/names.go`) are hidden without being listed. Numbers stay, so a phone in a numeric field is visible.
+Fields named like secrets (`token`, `password`, `authorization`, see `redact/names.go`) are hidden without a tag or a key. Numbers stay, so a phone in a numeric field is visible.
 
 ## Compatibility surface
 
