@@ -49,6 +49,20 @@ redact.SetPolicy(redact.Policy{Salt: salt})
 
 Without a policy or a salt, PII values are dropped and one warning goes to stderr. Pseudonyms are still personal data under GDPR. Domain types can implement `LogValue()` with `redact.Map`/`redact.Value` and `String()` with `redact.Render`. `RedactValue` renders an `attribute.Value` with the same rules as `.PII()`/`.Secret()` fields, for code that sees attributes outside the facade. `redact.Rendered` guesses from its form whether a string is already rendered for a class. `Render` uses the same guess and returns such a string as is, so rendering a value twice is safe; a raw value of that form (`set`, `empty`, `pii:` and 32 hex characters) is kept as well.
 
+### Personal data in bodies and SQL
+
+`redact.JSON` shows the form of the listed fields of a body, `redact.ArgsText` of the strings in printed SQL arguments:
+
+```go
+log.DebugCtx(ctx, "received", logging.Any("body", redact.JSON(body, "name", "phone", "variables")))
+// {"id":5501,"name":"str(4)","phone":"38******4567","variables":{"city":"str(4)"}}
+
+log.DebugCtx(ctx, "query", logging.Str("args", redact.ArgsText(`1:"bob@example.com" 2:5`)))
+// 1:"***@example.com" 2:5
+```
+
+Fields named like secrets (`token`, `password`, `authorization`, see `redact/names.go`) are hidden without being listed. Numbers stay, so a phone in a numeric field is visible.
+
 ## Compatibility surface
 
 `Slog()` returns a `*slog.Logger` over the same handler for third-party code and `slog.SetDefault`. Its `...any` arguments go through otelslog reflection and are not redacted by this package.
