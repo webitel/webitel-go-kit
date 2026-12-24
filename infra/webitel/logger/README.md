@@ -30,3 +30,6 @@ _, err = cases.Send(ctx, domainID, msg)
 
 `NewCreateMessage` and `NewDeleteMessage` build the other actions. `Client.Send`
 takes the object class as an argument instead of `ForObject`.
+
+`SendAsync` publishes in the background (5 s timeout); call `Client.Close(ctx)`
+on shutdown to wait for it.
