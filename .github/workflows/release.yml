@@ -51,6 +51,8 @@ on:
           - infra/sqldb
           - infra/transport
           - infra/transport/fx
+          - infra/webitel/ai
+          - infra/webitel/ai/fx
           - infra/webitel/auth
           - infra/webitel/auth/fx
           - infra/webitel/fts
@@ -65,8 +67,8 @@ on:
           - pkg/logging
           - pkg/presign
           - pkg/safemap
-          - pkg/watcher
           - pkg/sqlkit
+          - pkg/watcher
 
       bump:
         description: 'How to bump the version'
