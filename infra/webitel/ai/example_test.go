@@ -2,7 +2,10 @@ package ai_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"time"
 
 	"google.golang.org/grpc/metadata"
 
@@ -83,4 +86,61 @@ func ExampleClient_GenerateWithTools() {
 	}
 
 	fmt.Println(answer.GetText())
+}
+
+func ExampleClient_OpenVoice() {
+	var (
+		client *ai.Client // from ai.Dial
+		tools  *ai.Tools  // from ai.NewTools
+	)
+
+	// Ask twice whether the customer is still there, then say goodbye and hang up.
+	timers, err := ai.NewTimers(ai.NewTimer("silence", 10*time.Second,
+		func(_ context.Context, fired ai.FiredTimer) (ai.TimerReply, error) {
+			if fired.Count > 2 {
+				return ai.TimerReply{Say: "Say goodbye.", Finish: true}, nil
+			}
+
+			return ai.TimerReply{Say: "Ask whether the customer is still there."}, nil
+		}))
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	session, err := client.OpenVoice(context.Background(), &aipb.VoiceSetup{
+		Profile:          &generalpb.UUIDLookup{Id: "0198c0de-0000-7000-8000-000000000000"},
+		UsageContext:     &aipb.UsageContext{Source: "my_service.voice"},
+		StartMessage:     "Greet the customer.",
+		ReturnTranscript: true,
+	}, ai.Handlers{Tools: tools, Timers: timers})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+	defer session.Close()
+
+	// Now FreeSWITCH connects the call to session.Connection() with session.DialogID().
+
+	for {
+		event, err := session.Next()
+		if errors.Is(err, io.EOF) {
+			return // the conversation is over
+		}
+
+		if err != nil {
+			fmt.Println(err)
+
+			return
+		}
+
+		switch {
+		case event.Transcript != nil:
+			fmt.Println(event.Transcript.GetSpeaker(), event.Transcript.GetText())
+		case event.Timer != nil:
+			fmt.Println("silence number", event.Timer.Count)
+		}
+	}
 }
