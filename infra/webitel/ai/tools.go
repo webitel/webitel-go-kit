@@ -32,6 +32,8 @@ var ErrToolRounds = errors.FailedPrecondition("the model called functions too ma
 type Tool struct {
 	definition *aipb.Tool
 	call       func(ctx context.Context, args []byte) (any, error)
+	scheduling aipb.ToolScheduling
+	finish     bool
 	err        error
 }
 
@@ -98,6 +100,36 @@ func makeTool[In, Out any](
 
 		return fn(ctx, in)
 	}
+
+	return t
+}
+
+// InBackground returns the same function for a model that keeps talking while the
+// function runs. when is what the model does with the result: breaks off its speech,
+// waits for a pause or says nothing. It is for slow functions of voice sessions;
+// GenerateWithTools always waits. AI Hub refuses the session if the model can't do it.
+func (t Tool) InBackground(when aipb.ToolScheduling) Tool {
+	t.definition = proto.CloneOf(t.definition)
+	if t.definition != nil {
+		t.definition.Background = true
+	}
+
+	t.scheduling = when
+
+	return t
+}
+
+// ThenFinish returns the same function, after which a voice session ends politely: the
+// model ends its speech and the call is over. If the function returns an error, the
+// model has to react to it and the conversation goes on. GenerateWithTools has nothing
+// to end.
+//
+// It is for a function with which the model itself ends the call. Use it together with
+// InBackground and TOOL_SCHEDULING_SILENT: the model says goodbye in the turn in which
+// it calls the function. An ordinary function makes it speak again after the result,
+// so the person may hear the goodbye twice.
+func (t Tool) ThenFinish() Tool {
+	t.finish = true
 
 	return t
 }

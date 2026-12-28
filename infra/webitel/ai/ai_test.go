@@ -32,6 +32,7 @@ func TestMain(m *testing.M) {
 // hub is a test AI Hub.
 type hub struct {
 	aigrpc.UnimplementedInferenceServiceServer
+	aigrpc.UnimplementedSessionServiceServer
 
 	calls    atomic.Int32
 	deadline atomic.Int64 // seconds left when the call arrived
@@ -41,6 +42,7 @@ type hub struct {
 	speech   []*aipb.SynthesizeSpeechResponse
 	speakErr error
 	canceled chan struct{}
+	voice    func(setup *aipb.VoiceSetup, stream hubVoiceStream) error
 }
 
 func (h *hub) GenerateText(ctx context.Context, req *aipb.GenerateTextRequest) (*aipb.GenerateTextResponse, error) {
@@ -137,6 +139,7 @@ func serve(t *testing.T, h *hub) string {
 
 	srv := grpc.NewServer()
 	aigrpc.RegisterInferenceServiceServer(srv, h)
+	aigrpc.RegisterSessionServiceServer(srv, h)
 
 	go func() { _ = srv.Serve(lis) }()
 
