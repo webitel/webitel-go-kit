@@ -1,9 +1,14 @@
 package logger
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -243,4 +248,121 @@ func TestObjectClient_SendNil(t *testing.T) {
 	_, err := oc.Send(context.Background(), 1, newTestMessage())
 
 	require.Error(t, err)
+}
+
+// blockingPublisher holds every publish until release is closed.
+type blockingPublisher struct {
+	release chan struct{}
+	err     error
+
+	mu       sync.Mutex
+	calls    int
+	ctxValue any
+	ctxErr   error
+	key      string
+}
+
+func (p *blockingPublisher) Publish(ctx context.Context, _, routingKey string, _ []byte, _ amqp.Table) error {
+	<-p.release
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.calls++
+	p.ctxValue, p.ctxErr, p.key = ctx.Value(ctxKey{}), ctx.Err(), routingKey
+
+	return p.err
+}
+
+func TestSendAsync(t *testing.T) {
+	tests := []struct {
+		name    string
+		pubErr  error
+		wantLog bool
+	}{
+		{name: "sent"},
+		{name: "publish error is logged", pubErr: assert.AnError, wantLog: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+
+			prev := slog.Default()
+
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			pub := &blockingPublisher{release: make(chan struct{}), err: tt.pubErr}
+			c, err := New(pub)
+			require.NoError(t, err)
+
+			msg := newTestMessage()
+
+			// The request ends before the publish, which must still go out with the request's values.
+			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "req-1"))
+			id, err := c.SendAsync(ctx, 1, "cases", msg)
+			require.NoError(t, err)
+
+			cancel()
+			close(pub.release)
+
+			require.NoError(t, c.Close(context.Background()))
+
+			assert.Equal(t, msg.OperationID, id)
+			assert.Equal(t, 1, pub.calls)
+			assert.Equal(t, "req-1", pub.ctxValue)
+			require.NoError(t, pub.ctxErr)
+			assert.Equal(t, "logger.1.cases", pub.key)
+			assert.Equal(t, tt.wantLog, strings.Contains(logs.String(), "operation_id="+id))
+		})
+	}
+}
+
+func TestSendAsync_Error(t *testing.T) {
+	pub := &recordingPublisher{}
+
+	open, err := New(pub)
+	require.NoError(t, err)
+
+	closed, err := New(pub)
+	require.NoError(t, err)
+	require.NoError(t, closed.Close(context.Background()))
+
+	invalid := newTestMessage()
+	invalid.UserIP = ""
+
+	tests := []struct {
+		name string
+		c    *Client
+		msg  *Message
+	}{
+		{name: "invalid message", c: open, msg: invalid},
+		{name: "closed client", c: closed, msg: newTestMessage()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, err := tt.c.SendAsync(context.Background(), 1, "cases", tt.msg)
+
+			require.Error(t, err)
+			assert.Empty(t, id)
+			assert.Empty(t, tt.msg.OperationID)
+			assert.Zero(t, pub.calls)
+		})
+	}
+}
+
+func TestClose_StopsWaitingWhenContextDone(t *testing.T) {
+	pub := &blockingPublisher{release: make(chan struct{})}
+	defer close(pub.release)
+
+	c, err := New(pub)
+	require.NoError(t, err)
+
+	_, err = c.SendAsync(context.Background(), 1, "cases", newTestMessage())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+
+	require.ErrorIs(t, c.Close(ctx), context.DeadlineExceeded)
 }
